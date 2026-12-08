@@ -1,0 +1,178 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isNonAnonymousAuth() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    function leadShareDoc(appId, token) {
+      return get(/databases/$(database)/documents/artifacts/$(appId)/public/data/share_links/$(token));
+    }
+
+    function hasValidLeadShare(appId, token) {
+      return token is string
+        && exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/share_links/$(token))
+        && leadShareDoc(appId, token).data.kind == 'data-lead'
+        && leadShareDoc(appId, token).data.expiresAt is timestamp
+        && request.time < leadShareDoc(appId, token).data.expiresAt;
+    }
+
+    function hasValidLeadShareForLeave(appId, leaveId) {
+      return request.resource.data.verificationToken is string
+        && hasValidLeadShare(appId, request.resource.data.verificationToken)
+        && exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/share_links/$(request.resource.data.verificationToken)/leaves/$(leaveId));
+    }
+
+    function hasValidLeadShareForSignature(appId, signatureId) {
+      return request.resource.data.verificationToken is string
+        && hasValidLeadShare(appId, request.resource.data.verificationToken)
+        && exists(/databases/$(database)/documents/artifacts/$(appId)/public/data/share_links/$(request.resource.data.verificationToken)/signatures/$(signatureId));
+    }
+
+    function onlyLeaveApprovalFieldsChanged() {
+      return request.resource.data.diff(resource.data).changedKeys().hasOnly([
+        'approvalStatus',
+        'approvalTime',
+        'approverId',
+        'approverName',
+        'verificationToken'
+      ]);
+    }
+
+    function onlySignatureReviewFieldsChanged() {
+      return request.resource.data.diff(resource.data).changedKeys().hasOnly([
+        'status',
+        'reviewedAt',
+        'reviewedBy',
+        'reviewerName',
+        'reviewComment',
+        'verificationToken'
+      ]);
+    }
+
+    function onlyShareLeaveApprovalFieldsChanged() {
+      return request.resource.data.diff(resource.data).changedKeys().hasOnly([
+        'approvalStatus',
+        'approvalTime',
+        'approverId',
+        'approverName',
+        'verificationToken'
+      ]);
+    }
+
+    match /artifacts/{appId}/public/data/leaves/{leaveId} {
+      allow update: if onlyLeaveApprovalFieldsChanged()
+        && (
+          isNonAnonymousAuth()
+          || request.resource.data.verificationToken == resource.data.shareToken
+          || hasValidLeadShareForLeave(appId, leaveId)
+        );
+      allow read: if request.auth != null;
+      allow write: if isNonAnonymousAuth();
+    }
+    
+    match /artifacts/{appId}/public/data/signatures/{signatureId} {
+      allow update: if onlySignatureReviewFieldsChanged()
+        && (
+          isNonAnonymousAuth()
+          || request.resource.data.verificationToken == resource.data.shareToken
+          || hasValidLeadShareForSignature(appId, signatureId)
+        );
+      allow read: if request.auth != null;
+      allow write: if isNonAnonymousAuth();
+    }
+
+    // Allow public read for patrol logs sharing page (write still requires auth)
+    match /artifacts/{appId}/public/data/community_patrols/{communityId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+      match /logs/{logId} {
+        allow read: if true;
+        allow write: if request.auth != null;
+      }
+    }
+
+    match /artifacts/{appId}/public/data/community_checks/{communityId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+      match /logs/{logId} {
+        allow read: if true;
+        allow write: if request.auth != null;
+      }
+    }
+
+    match /artifacts/{appId}/public/data/community_cleans/{communityId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+      match /logs/{logId} {
+        allow read: if true;
+        allow write: if request.auth != null;
+      }
+    }
+
+    match /artifacts/{appId}/public/data/community_penalties/{communityId} {
+      allow read: if true;
+      allow write: if request.auth != null;
+      match /penalties/{recordId} {
+        allow read: if true;
+        allow write: if request.auth != null;
+      }
+    }
+
+    match /artifacts/{appId}/public/data/appeals/{document=**} {
+      allow read, create, update: if true;
+      allow delete: if request.auth != null;
+    }
+
+    // Allow authenticated users to read and write under the app's public data path
+    match /artifacts/{appId}/public/data/{document=**} {
+      allow read: if request.auth != null;
+      allow write: if isNonAnonymousAuth();
+    }
+
+    // Special rule for Users collection to allow phone number lookup before login
+    // Note: This allows public read access to user data. Ensure sensitive data is not stored here.
+    match /artifacts/{appId}/public/data/users/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    match /artifacts/{appId}/public/data/share_links/{token}/leaves/{leaveId} {
+      allow read: if true;
+      allow update: if onlyShareLeaveApprovalFieldsChanged()
+        && request.resource.data.verificationToken is string
+        && request.resource.data.verificationToken == token
+        && hasValidLeadShare(appId, token);
+      allow create, delete: if request.auth != null;
+    }
+
+    match /artifacts/{appId}/public/data/share_links/{document=**} {
+      allow read: if true;
+      allow create, update, delete: if request.auth != null;
+    }
+
+    // Allow public read of community list for registration lookup (community code -> name)
+    match /artifacts/{appId}/public/data/communities/{document=**} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+
+    // Allow unauthenticated users to submit registrations into a pending collection
+    match /artifacts/{appId}/public/data/pending_registrations/{document=**} {
+      allow create: if true;
+      allow read, update, delete: if request.auth != null;
+    }
+
+    // Allow unauthenticated users to submit feedbacks, and authenticated users to read/update/delete
+    match /feedbacks/{document=**} {
+      allow create: if true;
+      allow read, update, delete: if request.auth != null;
+    }
+
+    // Deny everything else by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

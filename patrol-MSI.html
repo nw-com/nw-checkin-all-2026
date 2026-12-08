@@ -1,0 +1,3480 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>巡邏打卡系統</title>
+    <script src="./tailwindcss-cdn.js"></script>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="./firebase-config.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap');
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #f3f4f6;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-touch-callout: none;
+        }
+        button, [onclick], [role="button"], .cursor-pointer {
+            touch-action: manipulation;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+        button {
+            -webkit-appearance: none;
+            appearance: none;
+            border: 0;
+            background: transparent;
+            font: inherit;
+            color: inherit;
+            cursor: pointer;
+        }
+        button svg, button i, [onclick] svg, [onclick] i {
+            pointer-events: none;
+        }
+        .scanner-container #reader {
+            border: none !important;
+        }
+        .scanner-container #reader__dashboard_section_csr button {
+            background-color: #dc2626 !important;
+            color: white !important;
+            padding: 8px 16px !important;
+            border-radius: 8px !important;
+            text-transform: none !important;
+            border: none !important;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body class="max-w-md mx-auto bg-gray-50 min-h-screen flex flex-col">
+
+    <!-- 頂部導覽 -->
+    <header id="page-header" class="bg-red-700 text-white p-4 shadow-lg sticky top-0 z-50">
+        <div class="flex justify-between items-center">
+            <h1 class="text-xl font-bold flex items-center gap-2">
+                <i data-lucide="shield-check"></i> <span id="page-title">智慧巡邏系統</span>
+            </h1>
+            <div id="connection-status" class="text-xs bg-red-600 px-2 py-1 rounded-full flex items-center gap-1">
+                <span class="w-2 h-2 bg-green-400 rounded-full animate-pulse"></span> 線上
+            </div>
+        </div>
+    </header>
+
+    <!-- 主要內容區 -->
+    <main id="app-main" class="flex-grow p-4 mb-20 overflow-y-auto">
+        
+        <!-- 人員資訊 -->
+        <div id="user-card" class="bg-white rounded-xl p-4 shadow-sm mb-4 border border-gray-100">
+            <div class="flex items-center gap-3">
+                <div class="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center text-red-700">
+                    <i data-lucide="user"></i>
+                </div>
+                <div>
+                    <input type="text" id="guard-name" value="資深保全 A01" class="font-bold text-gray-800 bg-transparent border-b border-dashed border-gray-300 focus:outline-none focus:border-red-500 w-full" placeholder="請輸入姓名">
+                    <p class="text-sm text-gray-500">當日該社區已巡邏: <span id="patrol-unique-count" class="font-semibold text-red-600">0</span> 個地點 <span id="patrol-count" class="font-semibold text-red-600">0</span>次</p>
+                </div>
+            </div>
+        </div>
+
+        <div id="patrol-points-card" class="bg-white rounded-xl p-4 shadow-sm mb-4 border border-gray-100">
+            <div class="flex items-center justify-between mb-2">
+                <div class="flex flex-col gap-0.5">
+                    <h3 class="text-xs font-bold text-gray-400 uppercase">巡邏點</h3>
+                    <div id="patrol-points-date" class="text-[11px] font-bold text-gray-500"></div>
+                </div>
+                <span id="patrol-points-count" class="text-xs font-bold text-red-600">0 / 0</span>
+            </div>
+            <div id="patrol-points-tags" class="flex flex-nowrap gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+            <div id="patrol-points-empty" class="text-sm text-gray-400 italic hidden">尚未設定巡邏點</div>
+        </div>
+
+        <!-- 視圖：掃描打卡 -->
+        <div id="view-scanner" class="view-content">
+            <div class="bg-white rounded-xl shadow-sm overflow-hidden mb-4">
+                <div class="p-4 border-b border-gray-100 flex justify-between items-center">
+                    <h2 class="font-bold text-gray-700">巡邏點掃描</h2>
+                    <i data-lucide="camera" class="text-red-500"></i>
+                </div>
+                <div class="p-4">
+                    <!-- 相機開關按鈕 -->
+                    <div id="scanner-placeholder" class="bg-gray-100 rounded-lg py-12 flex flex-col items-center justify-center border-2 border-dashed border-gray-200">
+                        <div class="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm mb-4 text-gray-400">
+                            <i data-lucide="video-off" size="32"></i>
+                        </div>
+                        <div class="flex flex-col sm:flex-row gap-3 w-full max-w-sm px-4">
+                            <button onclick="toggleScanner(true)" class="flex-1 bg-red-600 text-white px-4 py-3 rounded-xl font-bold shadow-lg shadow-red-100 hover:bg-red-700 transition active:scale-95 flex items-center justify-center gap-1.5">
+                                <i data-lucide="camera" size="18"></i>
+                                攝影機掃描
+                            </button>
+                            <button id="nfc-btn" onclick="toggleNfcScan()" class="flex-1 bg-indigo-600 text-white px-4 py-3 rounded-xl font-bold shadow-lg shadow-indigo-100 hover:bg-indigo-700 transition active:scale-95 flex items-center justify-center gap-1.5">
+                                <i data-lucide="radio" size="18"></i>
+                                <span id="nfc-btn-label">NFC 感應</span>
+                            </button>
+                        </div>
+                        <div id="nfc-status" class="hidden mt-4 w-full max-w-sm px-4">
+                            <div class="bg-indigo-50 border border-indigo-200 rounded-lg px-3 py-2 text-xs font-bold text-indigo-700 text-center">
+                                正在感應 NFC 標籤，請將手機靠近標籤…
+                            </div>
+                        </div>
+                        <p class="text-xs text-gray-400 mt-4">按下按鈕後開始巡邏打卡</p>
+                    </div>
+                    
+                    <div id="reader-container" class="hidden">
+                        <div id="reader" class="scanner-container rounded-lg overflow-hidden bg-black"></div>
+                        <button onclick="toggleScanner(false)" class="w-full mt-4 text-gray-500 text-sm font-medium py-2">
+                            關閉攝影機
+                        </button>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="bg-red-50 border border-red-100 rounded-lg p-4">
+                <h3 class="text-red-800 font-bold mb-1 flex items-center gap-1">
+                    <i data-lucide="info" size="18"></i> 提示
+                </h3>
+                <p class="text-sm text-red-700">請對準巡邏點 QR Code 或感應 NFC 標籤，系統會自動辨識該代碼對應的位置並記錄座標。</p>
+            </div>
+        </div>
+
+        <div id="scan-error-modal" class="fixed inset-0 z-[120] bg-black/40 flex items-center justify-center p-6 hidden">
+            <div class="bg-white rounded-2xl p-6 w-full max-w-xs text-center shadow-2xl animate-in zoom-in duration-200">
+                <div class="w-16 h-16 bg-gray-100 text-gray-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                    <i data-lucide="alert-triangle" size="34"></i>
+                </div>
+                <h3 id="scan-error-title" class="text-lg font-black text-gray-900 mb-1">無法辨識</h3>
+                <p id="scan-error-message" class="text-sm text-gray-600 font-bold">請掃描本社區設定的巡邏點 QR Code</p>
+            </div>
+        </div>
+
+        <div id="inspection-run-modal" class="fixed inset-0 z-[130] bg-black/40 hidden">
+            <div class="w-[90vw] h-[90vh] mx-auto my-[5vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="eye" class="text-red-600"></i>
+                        <div class="font-black text-gray-800">巡視確認</div>
+                    </div>
+                    <button onclick="closeInspectionRunModal()" class="p-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700">
+                        <i data-lucide="x"></i>
+                    </button>
+                </div>
+                <div class="flex-1 overflow-y-auto p-5 space-y-4">
+                    <div class="bg-gray-50 rounded-xl border border-gray-100 p-4 space-y-1">
+                        <div id="inspection-run-location" class="font-bold text-gray-800"></div>
+                        <div id="inspection-run-code" class="text-xs font-mono text-gray-400"></div>
+                    </div>
+                    <div>
+                        <div class="text-xs font-bold text-gray-400 uppercase mb-2">檢視項目</div>
+                        <div class="mb-2">
+                            <label class="flex items-center gap-3 bg-gray-50 border border-gray-200 rounded-xl p-3 cursor-pointer select-none">
+                                <input id="inspection-select-all" type="checkbox" class="w-5 h-5 text-red-600 focus:ring-red-500" onchange="toggleInspectionSelectAll()">
+                                <span class="font-bold text-gray-800">全選</span>
+                            </label>
+                        </div>
+                        <div id="inspection-run-items" class="flex flex-nowrap gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+                    </div>
+                    <div>
+                        <div class="text-xs font-bold text-gray-400 uppercase mb-2">拍照記錄（選填）</div>
+                        <div id="photo-section" class="space-y-3">
+                            <div id="photo-preview-container" class="hidden">
+                                <img id="photo-preview" class="w-full rounded-xl border border-gray-200" alt="拍攝的照片">
+                            </div>
+                            <div class="flex gap-2">
+                                <button onclick="openCameraModal()" class="flex-1 flex items-center justify-center gap-2 bg-red-600 text-white px-4 py-3 rounded-xl font-bold cursor-pointer hover:bg-red-700 transition">
+                                    <i data-lucide="camera" size="18"></i>
+                                    <span id="photo-button-text">拍照</span>
+                                </button>
+                                <button id="photo-clear-btn" type="button" onclick="clearPhoto()" class="px-4 py-3 rounded-xl bg-gray-100 text-gray-700 font-bold hover:bg-gray-200 transition hidden">
+                                    <i data-lucide="x" size="18"></i>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="px-5 py-4 border-t border-gray-100 flex items-center justify-end gap-2">
+                    <button onclick="closeInspectionRunModal()" class="px-4 py-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 font-bold">取消</button>
+                    <button onclick="confirmInspectionAndCheckIn()" class="px-5 py-3 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700">確認</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="inspection-settings-modal" class="fixed inset-0 z-[130] bg-black/40 hidden">
+            <div class="w-[90vw] h-[90vh] mx-auto my-[5vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="settings" class="text-red-600"></i>
+                        <div>
+                            <div class="font-black text-gray-800">巡視項目設定</div>
+                            <div id="inspection-settings-target" class="text-[11px] font-bold text-gray-500"></div>
+                        </div>
+                    </div>
+                    <button onclick="closeInspectionSettingsModal()" class="p-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700">
+                        <i data-lucide="x"></i>
+                    </button>
+                </div>
+                <div class="flex-1 overflow-y-auto p-5 space-y-4">
+                    <div class="bg-gray-50 rounded-xl border border-gray-100 p-4">
+                        <div class="text-xs font-bold text-gray-400 uppercase mb-2">新增項目</div>
+                        <div class="flex gap-2">
+                            <input id="inspection-new-text" type="text" class="flex-1 px-4 py-3 rounded-xl border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-200 outline-none" placeholder="例如：巡邏點確認">
+                            <button onclick="addInspectionItemFromInput()" class="px-4 py-3 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700">新增</button>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="text-xs font-bold text-gray-400 uppercase mb-2">目前項目</div>
+                        <div id="inspection-items-list" class="space-y-2"></div>
+                    </div>
+                </div>
+                <div class="px-5 py-4 border-t border-gray-100 flex items-center justify-end gap-2">
+                    <button onclick="closeInspectionSettingsModal()" class="px-4 py-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 font-bold">取消</button>
+                    <button onclick="saveInspectionItems()" class="px-5 py-3 rounded-xl bg-red-600 text-white font-bold hover:bg-red-700">儲存</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="inspection-status-modal" class="fixed inset-0 z-[130] bg-black/40 hidden">
+            <div class="w-[90vw] h-[90vh] mx-auto my-[5vh] bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+                <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="eye" class="text-red-600"></i>
+                        <div class="font-black text-gray-800">本次巡視狀況</div>
+                    </div>
+                    <button onclick="closeInspectionStatusModal()" class="p-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700">
+                        <i data-lucide="x"></i>
+                    </button>
+                </div>
+                <div class="flex-1 overflow-y-auto p-5 space-y-4">
+                    <div class="bg-gray-50 rounded-xl border border-gray-100 p-4 space-y-1">
+                        <div id="inspection-status-location" class="font-bold text-gray-800"></div>
+                        <div id="inspection-status-time" class="text-xs text-gray-500"></div>
+                    </div>
+                    <div id="inspection-status-photo-container" class="hidden">
+                        <div class="text-xs font-bold text-gray-400 uppercase mb-2">拍照記錄</div>
+                        <img id="inspection-status-photo" class="w-full rounded-xl border border-gray-200" alt="拍照記錄">
+                    </div>
+                    <div>
+                        <div class="text-xs font-bold text-gray-400 uppercase mb-2">勾選狀況</div>
+                        <div id="inspection-status-items" class="space-y-2"></div>
+                    </div>
+                </div>
+                <div class="px-5 py-4 border-t border-gray-100 flex items-center justify-end">
+                    <button onclick="closeInspectionStatusModal()" class="px-4 py-2 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 font-bold">關閉</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="camera-modal" class="fixed inset-0 z-[140] bg-black hidden">
+            <div class="w-full h-full flex flex-col max-h-screen overflow-hidden">
+                <div class="px-4 py-3 bg-black/60 text-white flex items-center justify-between shrink-0">
+                    <button onclick="closeCameraModal()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20">
+                        <i data-lucide="x"></i>
+                    </button>
+                    <div class="font-bold">拍照</div>
+                    <div class="w-10"></div>
+                </div>
+                <div class="flex-1 relative bg-black flex items-center justify-center min-h-0">
+                    <video id="camera-video" class="w-full h-full object-cover" autoplay playsinline></video>
+                    <canvas id="camera-canvas" class="hidden"></canvas>
+                </div>
+                <div class="px-4 py-3 bg-black/60 flex items-center justify-center gap-4 shrink-0">
+                    <button id="camera-switch-btn" onclick="switchCamera()" class="p-3 rounded-full bg-white/10 text-white hover:bg-white/20">
+                        <i data-lucide="refresh-ccw" size="24"></i>
+                    </button>
+                    <button id="camera-capture-btn" onclick="capturePhoto()" class="p-3 rounded-full bg-white hover:bg-gray-100 transition">
+                        <div class="w-12 h-12 rounded-full border-4 border-gray-300"></div>
+                    </button>
+                    <div class="w-10"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="photo-preview-modal" class="fixed inset-0 z-[150] bg-black hidden">
+            <div class="w-full h-full flex flex-col max-h-screen overflow-hidden">
+                <div class="px-4 py-3 bg-black/60 text-white flex items-center justify-between shrink-0">
+                    <button onclick="closePhotoPreviewModal()" class="p-2 rounded-xl bg-white/10 hover:bg-white/20">
+                        <i data-lucide="x"></i>
+                    </button>
+                    <div class="font-bold">照片預覽</div>
+                    <button onclick="confirmPhoto()" class="p-2 rounded-xl bg-green-600 hover:bg-green-700">
+                        <i data-lucide="check"></i>
+                    </button>
+                </div>
+                <div class="flex-1 relative bg-black flex items-center justify-center min-h-0">
+                    <img id="photo-preview-full" class="w-full h-full object-contain" alt="拍攝的照片">
+                </div>
+                <div class="px-4 py-3 bg-black/60 flex items-center justify-center gap-4 shrink-0">
+                    <button onclick="retakePhoto()" class="px-6 py-3 rounded-xl bg-white/10 text-white font-bold hover:bg-white/20">
+                        重拍
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="period-settings-modal" class="fixed inset-0 z-[145] bg-black/50 hidden p-4">
+            <div class="w-full max-w-md mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden">
+                <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                    <div class="font-bold text-gray-800 text-sm">設定項目週期</div>
+                    <button onclick="closePeriodSettingsModal()" class="p-1 rounded-full hover:bg-gray-100 text-gray-500">
+                        <i data-lucide="x" size="18"></i>
+                    </button>
+                </div>
+                <div class="p-4 space-y-4">
+                    <input type="hidden" id="period-settings-code" value="">
+                    <div id="period-settings-location" class="font-bold text-gray-700 text-center mb-4"></div>
+                    
+                    <div class="space-y-3">
+                        <button onclick="selectPeriod('everytime')" class="period-option w-full text-left px-4 py-3 rounded-xl border-2 border-gray-200 hover:border-red-500 hover:bg-red-50 transition flex items-center justify-between">
+                            <div>
+                                <div class="font-bold text-gray-800">每次</div>
+                                <div class="text-xs text-gray-500">一日幾次</div>
+                            </div>
+                            <i data-lucide="check" class="period-check text-green-500 hidden" size="20"></i>
+                        </button>
+                        
+                        <div id="everytime-settings" class="hidden ml-4 mt-2 pl-4 border-l-2 border-gray-200">
+                            <div class="mb-3">
+                                <label class="block text-xs font-bold text-gray-400 uppercase mb-1">每日次數</label>
+                                <input type="number" id="times-per-day" min="1" max="10" value="1" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                            </div>
+                        </div>
+                        
+                        <button onclick="selectPeriod('daily')" class="period-option w-full text-left px-4 py-3 rounded-xl border-2 border-gray-200 hover:border-red-500 hover:bg-red-50 transition flex items-center justify-between">
+                            <div>
+                                <div class="font-bold text-gray-800">每日</div>
+                                <div class="text-xs text-gray-500">每天巡邏一次</div>
+                            </div>
+                            <i data-lucide="check" class="period-check text-green-500 hidden" size="20"></i>
+                        </button>
+                        
+                        <button onclick="selectPeriod('weekly')" class="period-option w-full text-left px-4 py-3 rounded-xl border-2 border-gray-200 hover:border-red-500 hover:bg-red-50 transition flex items-center justify-between">
+                            <div>
+                                <div class="font-bold text-gray-800">每週</div>
+                                <div class="text-xs text-gray-500">哪一日起，每週一次</div>
+                            </div>
+                            <i data-lucide="check" class="period-check text-green-500 hidden" size="20"></i>
+                        </button>
+                        
+                        <div id="weekly-settings" class="hidden ml-4 mt-2 pl-4 border-l-2 border-gray-200">
+                            <div class="mb-3">
+                                <label class="block text-xs font-bold text-gray-400 uppercase mb-1">每週幾</label>
+                                <select id="day-of-week" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                                    <option value="0">週日</option>
+                                    <option value="1">週一</option>
+                                    <option value="2">週二</option>
+                                    <option value="3">週三</option>
+                                    <option value="4">週四</option>
+                                    <option value="5">週五</option>
+                                    <option value="6">週六</option>
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <button onclick="selectPeriod('biweekly')" class="period-option w-full text-left px-4 py-3 rounded-xl border-2 border-gray-200 hover:border-red-500 hover:bg-red-50 transition flex items-center justify-between">
+                            <div>
+                                <div class="font-bold text-gray-800">雙週</div>
+                                <div class="text-xs text-gray-500">哪一日起，雙週一次</div>
+                            </div>
+                            <i data-lucide="check" class="period-check text-green-500 hidden" size="20"></i>
+                        </button>
+                        
+                        <div id="biweekly-settings" class="hidden ml-4 mt-2 pl-4 border-l-2 border-gray-200">
+                            <div class="mb-3">
+                                <label class="block text-xs font-bold text-gray-400 uppercase mb-1">隔週幾</label>
+                                <select id="biweekly-day-of-week" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                                    <option value="0">週日</option>
+                                    <option value="1">週一</option>
+                                    <option value="2">週二</option>
+                                    <option value="3">週三</option>
+                                    <option value="4">週四</option>
+                                    <option value="5">週五</option>
+                                    <option value="6">週六</option>
+                                </select>
+                            </div>
+                        </div>
+                        
+                        <button onclick="selectPeriod('monthly')" class="period-option w-full text-left px-4 py-3 rounded-xl border-2 border-gray-200 hover:border-red-500 hover:bg-red-50 transition flex items-center justify-between">
+                            <div>
+                                <div class="font-bold text-gray-800">每月</div>
+                                <div class="text-xs text-gray-500">哪一日起，每月一次</div>
+                            </div>
+                            <i data-lucide="check" class="period-check text-green-500 hidden" size="20"></i>
+                        </button>
+                        
+                        <div id="monthly-settings" class="hidden ml-4 mt-2 pl-4 border-l-2 border-gray-200">
+                            <div class="mb-3">
+                                <label class="block text-xs font-bold text-gray-400 uppercase mb-1">每月幾日</label>
+                                <input type="number" id="day-of-month" min="1" max="31" value="1" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="flex gap-2 pt-2">
+                        <button onclick="closePeriodSettingsModal()" class="flex-1 bg-gray-100 text-gray-700 py-3 rounded-xl font-bold hover:bg-gray-200 transition">取消</button>
+                        <button onclick="saveItemPeriodSettings()" class="flex-1 bg-red-600 text-white py-3 rounded-xl font-bold hover:bg-red-700 transition">儲存</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 檢查項目詳情模態框 -->
+        <div id="inspection-items-modal" class="fixed inset-0 z-[145] bg-black/50 hidden p-4">
+            <div class="w-full max-w-md mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden">
+                <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                    <div class="font-bold text-gray-800 text-sm">檢查項目</div>
+                    <button onclick="closeInspectionItemsModal()" class="p-1 rounded-full hover:bg-gray-100 text-gray-500">
+                        <i data-lucide="x" size="18"></i>
+                    </button>
+                </div>
+                <div class="p-4">
+                    <div id="inspection-items-modal-location" class="font-bold text-gray-700 text-center mb-4"></div>
+                    <div id="inspection-items-modal-list" class="space-y-2"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 視圖：歷史記錄 -->
+        <div id="view-logs" class="view-content hidden">
+            <div class="flex justify-between items-center mb-4">
+                <div class="flex items-center gap-2 min-w-0">
+                    <h2 class="font-bold text-gray-700 whitespace-nowrap">巡邏歷史記錄</h2>
+                </div>
+                <div id="logs-actions" class="flex items-center gap-3">
+                    <button id="share-btn" onclick="openShareModal()" class="text-xs text-gray-500 flex items-center gap-1">
+                        <i data-lucide="share-2" size="14"></i> 分享
+                    </button>
+                    <button onclick="clearLogs()" id="clear-logs-btn" class="text-xs text-red-500 flex items-center gap-1">
+                        <i data-lucide="trash-2" size="14"></i> 清除
+                    </button>
+                </div>
+            </div>
+            <div id="logs-date-nav" class="flex items-center justify-center gap-2 mb-4">
+                <button id="logs-prev-btn" onclick="changeLogDate(-1)" class="p-1 rounded-lg hover:bg-gray-100 text-gray-500">
+                    <i data-lucide="chevron-left" size="16"></i>
+                </button>
+                <div id="logs-date-label" onclick="openLogsDatePicker()" role="button" tabindex="0" class="text-xs font-bold text-gray-500 bg-gray-100 px-2 py-1 rounded-lg whitespace-nowrap cursor-pointer select-none hover:bg-gray-200"></div>
+                <button id="logs-next-btn" onclick="changeLogDate(1)" class="p-1 rounded-lg hover:bg-gray-100 text-gray-500">
+                    <i data-lucide="chevron-right" size="16"></i>
+                </button>
+            </div>
+            <div id="logs-container" class="space-y-3">
+                <div class="text-center py-10 text-gray-400">
+                    <i data-lucide="clipboard-list" size="48" class="mx-auto mb-2 opacity-20"></i>
+                    <p>目前尚無打卡記錄</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 視圖：設定 -->
+        <div id="view-settings" class="view-content hidden">
+            <h2 class="font-bold text-gray-700 mb-4">設定打卡位置</h2>
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 mb-4">
+                <p class="text-sm text-gray-600 mb-4">定義地點及其對應的代碼，產生的 QR Code 可列印於現場使用。</p>
+                
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">地點名稱</label>
+                        <input type="text" id="custom-location-name" placeholder="例如：1F 大廳、逃生梯 B 側" 
+                               class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">對應代碼 (Code)</label>
+                        <input type="text" id="custom-qr-code" placeholder="例如：LOBBY_01" 
+                               class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                    </div>
+                    <button onclick="handleManualQR()" class="w-full bg-red-600 text-white py-3 rounded-xl font-bold hover:bg-red-700 transition shadow-lg shadow-red-100 flex items-center justify-center gap-2">
+                        <i data-lucide="qr-code" size="18"></i> 產生 QR Code 並儲存
+                    </button>
+                </div>
+
+                <div id="qr-display" class="mt-8 flex flex-col items-center hidden border-t pt-6">
+                    <div id="qrcode-result" class="bg-white p-4 rounded-lg shadow-inner border border-gray-100"></div>
+                    <div class="text-center mt-3">
+                        <p id="qr-label-name" class="font-bold text-gray-800 text-lg"></p>
+                        <p id="qr-label-code" class="text-sm text-red-600 font-mono"></p>
+                    </div>
+                    <p class="text-xs text-gray-400 mt-4 italic">系統已記住此代碼與地點的關聯</p>
+                </div>
+            </div>
+            
+            <!-- 已定義的地點清單 -->
+            <div id="location-map-list" class="space-y-2 mt-4">
+                <!-- Mappings will appear here -->
+            </div>
+        </div>
+
+        <div id="view-download" class="view-content hidden">
+            <h2 class="font-bold text-gray-700 mb-4">下載巡邏打卡明細</h2>
+            <div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100 mb-4">
+                <div class="text-sm text-gray-600 mb-4">可依月份或區間下載 A4 直式 PDF（四邊 10mm 邊界）。</div>
+
+                <div class="space-y-4">
+                    <div class="flex items-center gap-4">
+                        <label class="flex items-center gap-2 cursor-pointer select-none">
+                            <input type="radio" name="download-mode" value="month" checked class="text-red-600 focus:ring-red-500">
+                            <span class="text-sm text-gray-700 font-bold">月份</span>
+                        </label>
+                        <label class="flex items-center gap-2 cursor-pointer select-none">
+                            <input type="radio" name="download-mode" value="range" class="text-red-600 focus:ring-red-500">
+                            <span class="text-sm text-gray-700 font-bold">區間</span>
+                        </label>
+                    </div>
+
+                    <div id="download-month-row">
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">月份</label>
+                        <input type="month" id="download-month" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                    </div>
+
+                    <div id="download-range-row" class="grid grid-cols-2 gap-2 hidden">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-400 uppercase mb-1">開始日期</label>
+                            <input type="date" id="download-start" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-400 uppercase mb-1">結束日期</label>
+                            <input type="date" id="download-end" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                        </div>
+                    </div>
+
+                    <button id="download-pdf-btn" onclick="downloadPdf()" class="w-full bg-red-600 text-white py-3 rounded-xl font-bold hover:bg-red-700 transition shadow-lg shadow-red-100 flex items-center justify-center gap-2">
+                        <i data-lucide="download" size="18"></i> 下載 PDF
+                    </button>
+                    <div id="download-status" class="text-xs text-gray-500"></div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 成功提示彈窗 -->
+    <div id="success-modal" class="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center hidden p-6">
+        <div class="bg-white rounded-2xl p-6 w-full max-w-xs text-center shadow-2xl animate-in zoom-in duration-300">
+            <div class="w-20 h-20 bg-green-100 text-green-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                <i data-lucide="check-circle-2" size="48"></i>
+            </div>
+            <h3 class="text-xl font-bold text-gray-800 mb-1">打卡成功！</h3>
+            <p id="modal-location" class="text-gray-600 mb-1 font-bold text-lg"></p>
+            <p id="modal-code" class="text-xs text-gray-400 mb-4 font-mono"></p>
+            <div class="bg-gray-50 rounded-lg p-3 text-left text-xs text-gray-500 mb-6 space-y-1">
+                <p id="modal-time"></p>
+                <p id="modal-coords"></p>
+            </div>
+            <button onclick="closeModal()" class="w-full bg-red-600 text-white py-3 rounded-xl font-bold shadow-lg shadow-red-200">確定</button>
+        </div>
+    </div>
+
+    <div id="map-modal" class="fixed inset-0 bg-black/50 z-[105] hidden p-4">
+        <div class="w-full max-w-md mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                <div id="map-modal-title" class="font-bold text-gray-800 text-sm truncate"></div>
+                <button onclick="closeMapModal()" class="p-1 rounded-full hover:bg-gray-100 text-gray-500">
+                    <i data-lucide="x" size="18"></i>
+                </button>
+            </div>
+            <div class="w-full bg-gray-50">
+                <iframe id="map-iframe" class="w-full h-[360px] border-0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+            </div>
+        </div>
+    </div>
+
+    <div id="edit-mapping-modal" class="fixed inset-0 bg-black/50 z-[106] hidden p-4">
+        <div class="w-full max-w-md mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                <div class="font-bold text-gray-800 text-sm">編輯地點</div>
+                <button onclick="closeEditMappingModal()" class="p-1 rounded-full hover:bg-gray-100 text-gray-500">
+                    <i data-lucide="x" size="18"></i>
+                </button>
+            </div>
+            <div class="p-4 space-y-4">
+                <input type="hidden" id="edit-map-old-code" value="">
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-1">地點名稱</label>
+                    <input type="text" id="edit-map-name" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-1">對應代碼 (Code)</label>
+                    <input type="text" id="edit-map-code" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition font-mono">
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="closeEditMappingModal()" class="flex-1 bg-gray-100 text-gray-700 py-3 rounded-xl font-bold hover:bg-gray-200 transition">取消</button>
+                    <button onclick="saveMappingEdit()" class="flex-1 bg-red-600 text-white py-3 rounded-xl font-bold hover:bg-red-700 transition">儲存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="edit-log-modal" class="fixed inset-0 bg-black/50 z-[107] hidden p-4">
+        <div class="w-full max-w-md mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                <div class="font-bold text-gray-800 text-sm">編輯巡邏記錄</div>
+                <button onclick="closeEditLogModal()" class="p-1 rounded-full hover:bg-gray-100 text-gray-500">
+                    <i data-lucide="x" size="18"></i>
+                </button>
+            </div>
+            <div class="p-4 space-y-4">
+                <input type="hidden" id="edit-log-id" value="">
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-1">地點名稱</label>
+                    <input type="text" id="edit-log-location" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-1">對應代碼 (Code)</label>
+                    <input type="text" id="edit-log-code" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition font-mono">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-gray-400 uppercase mb-1">打卡時間</label>
+                    <input type="datetime-local" id="edit-log-time" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition font-mono">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">緯度</label>
+                        <input type="text" id="edit-log-lat" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition font-mono" placeholder="25.000000">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">經度</label>
+                        <input type="text" id="edit-log-lng" class="w-full px-4 py-3 rounded-lg border border-gray-200 focus:border-red-500 focus:ring-1 focus:ring-red-500 outline-none transition font-mono" placeholder="121.000000">
+                    </div>
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="closeEditLogModal()" class="flex-1 bg-gray-100 text-gray-700 py-3 rounded-xl font-bold hover:bg-gray-200 transition">取消</button>
+                    <button onclick="saveLogEdit()" class="flex-1 bg-red-600 text-white py-3 rounded-xl font-bold hover:bg-red-700 transition">儲存</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="report-preview-modal" class="fixed inset-0 bg-black/50 z-[110] hidden p-4">
+        <div class="w-full max-w-5xl mx-auto bg-white rounded-2xl shadow-2xl overflow-hidden h-[calc(100vh-32px)] flex flex-col">
+            <div class="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                <div class="font-bold text-gray-800 text-sm">預覽巡邏打卡明細</div>
+                <div class="flex items-center gap-2">
+                    <button onclick="printReport()" class="px-3 py-1.5 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700">
+                        下載PDF
+                    </button>
+                    <button onclick="closeReportPreview()" class="px-3 py-1.5 rounded-xl bg-gray-100 text-gray-700 text-xs font-bold hover:bg-gray-200">
+                        關閉
+                    </button>
+                </div>
+            </div>
+            <div class="px-4 py-2 text-xs text-gray-500 border-b border-gray-100">
+                下載PDF會開啟列印視窗，選擇「另存為 PDF」
+            </div>
+            <div class="flex-1 overflow-auto bg-gray-50 p-4">
+                <div class="mx-auto bg-white shadow-sm border border-gray-200" style="width: 210mm; padding: 10mm;">
+                    <div id="report-preview-content"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="confirm-modal" class="fixed inset-0 bg-black/50 z-[115] hidden p-6 flex items-center justify-center">
+        <div class="bg-white rounded-2xl w-full max-w-xs shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-gray-100">
+                <div id="confirm-title" class="font-black text-gray-800 text-base"></div>
+                <div id="confirm-message" class="text-sm text-gray-600 mt-1 whitespace-pre-wrap"></div>
+            </div>
+            <div class="px-5 py-4 flex gap-2">
+                <button onclick="confirmModalCancel()" class="flex-1 bg-gray-100 text-gray-700 py-3 rounded-xl font-bold hover:bg-gray-200 transition">取消</button>
+                <button onclick="confirmModalOk()" class="flex-1 bg-red-600 text-white py-3 rounded-xl font-bold hover:bg-red-700 transition">確認</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="logs-calendar-modal" class="fixed inset-0 bg-black/50 z-[113] hidden p-4 flex items-center justify-center" onclick="closeLogsCalendarModal()">
+        <div class="bg-white rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+            <div class="px-4 py-3 border-b border-gray-100 flex items-center justify-between">
+                <button onclick="changeLogsCalendarMonth(-1)" class="p-1.5 rounded-lg hover:bg-gray-100 text-gray-600">
+                    <i data-lucide="chevron-left" size="18"></i>
+                </button>
+                <div id="logs-calendar-title" class="font-bold text-gray-800 text-sm"></div>
+                <button onclick="changeLogsCalendarMonth(1)" class="p-1.5 rounded-lg hover:bg-gray-100 text-gray-600">
+                    <i data-lucide="chevron-right" size="18"></i>
+                </button>
+            </div>
+            <div class="px-4 py-3">
+                <div class="grid grid-cols-7 gap-1 mb-2">
+                    <div class="text-center text-[10px] font-bold text-gray-400 py-1">日</div>
+                    <div class="text-center text-[10px] font-bold text-gray-400 py-1">一</div>
+                    <div class="text-center text-[10px] font-bold text-gray-400 py-1">二</div>
+                    <div class="text-center text-[10px] font-bold text-gray-400 py-1">三</div>
+                    <div class="text-center text-[10px] font-bold text-gray-400 py-1">四</div>
+                    <div class="text-center text-[10px] font-bold text-gray-400 py-1">五</div>
+                    <div class="text-center text-[10px] font-bold text-gray-400 py-1">六</div>
+                </div>
+                <div id="logs-calendar-grid" class="grid grid-cols-7 gap-1"></div>
+                <div class="mt-4 flex items-center justify-center gap-3 text-[10px] text-gray-500">
+                    <div class="flex items-center gap-1.5">
+                        <div class="w-3 h-3 rounded bg-green-500"></div> 有巡邏紀錄
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <div class="w-3 h-3 rounded border border-red-500 bg-red-50"></div> 目前選取
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="share-modal" class="fixed inset-0 bg-black/50 z-[114] hidden p-6 flex items-center justify-center" onclick="closeShareModal()">
+        <div class="bg-white rounded-2xl w-full max-w-sm shadow-2xl overflow-hidden" onclick="event.stopPropagation()">
+            <div class="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
+                <div class="font-black text-gray-800 text-base">分享巡邏紀錄</div>
+                <button onclick="closeShareModal()" class="p-1 rounded-full hover:bg-gray-100 text-gray-500">
+                    <i data-lucide="x" size="18"></i>
+                </button>
+            </div>
+            <div class="px-5 py-4 space-y-4">
+                <div id="share-community-name" class="text-sm font-bold text-gray-800 mb-3"></div>
+                <button onclick="openSharedLogs()" class="w-full flex items-center justify-center">
+                    <div id="share-qr" class="bg-white p-3 rounded-xl border border-gray-100 shadow-sm"></div>
+                </button>
+                <div class="mt-3">
+                    <div class="text-xs font-bold text-gray-400 uppercase mb-1">網址</div>
+                    <div id="share-url" class="text-xs text-gray-700 break-all bg-gray-50 rounded-lg p-2 border border-gray-100"></div>
+                </div>
+                <div class="text-[11px] text-gray-500">點擊 QR Code 可開啟公開頁面（不需登入）。</div>
+                <button onclick="shareToLine()" class="w-full py-3 rounded-2xl bg-[#06C755] hover:bg-[#05b64d] text-white font-black transition-colors flex items-center justify-center gap-2">
+                    <span class="w-5 h-5 rounded bg-white/20 flex items-center justify-center">
+                        <i data-lucide="message-circle" class="w-4 h-4"></i>
+                    </span>
+                    分享到 Line
+                </button>
+            </div>
+            <div class="px-5 py-4 border-t border-gray-100">
+                <button onclick="closeShareModal()" class="w-full bg-gray-100 text-gray-700 py-3 rounded-xl font-bold hover:bg-gray-200 transition">關閉</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 底部導航 -->
+    <nav id="page-nav" class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white border-t border-gray-200 flex justify-around p-2 pb-6 shadow-[0_-4px_10px_rgba(0,0,0,0.05)]">
+        <button onclick="switchView('scanner')" id="nav-scanner" class="flex flex-col items-center p-2 text-red-600">
+            <i data-lucide="scan-line"></i>
+            <span class="text-xs mt-1">打卡</span>
+        </button>
+        <button onclick="switchView('logs')" id="nav-logs" class="flex flex-col items-center p-2 text-gray-400">
+            <i data-lucide="history"></i>
+            <span class="text-xs mt-1">記錄</span>
+        </button>
+        <button onclick="switchView('download')" id="nav-download" class="hidden flex flex-col items-center p-2 text-gray-400">
+            <i data-lucide="download"></i>
+            <span class="text-xs mt-1">下載</span>
+        </button>
+        <button onclick="switchView('settings')" id="nav-settings" class="hidden flex flex-col items-center p-2 text-gray-400">
+            <i data-lucide="settings"></i>
+            <span class="text-xs mt-1">設定</span>
+        </button>
+    </nav>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+
+    <script>
+        lucide.createIcons();
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-attendance-app';
+
+        let fbUser = null;
+        let dbUser = null;
+        let selectedCommunityId = '';
+        let selectedCommunityName = '';
+        let db = null;
+        let settingsDocRef = null;
+        let logsUnsub = null;
+        let settingsUnsub = null;
+
+        let html5QrCode;
+        let logs = [];
+        let locationMap = {};
+        let inspectionItemsByCode = {};
+        let defaultInspectionItems = [{ id: 'default_patrol_point_confirm', text: '巡邏點確認' }];
+        let inspectionEditingCode = '';
+        let inspectionEditingItems = [];
+        let pendingInspectionScan = null;
+        let pendingPhotoData = null;
+        let selectedLogsDate = new Date();
+        let logsCalendarYm = null;
+        let logsCalendarMarkedDays = null;
+        let canManageSettings = false;
+        let currentUserRoleName = '';
+        const RESTRICTED_ROLE_NAMES_FOR_CLEAR = ['總幹事', '秘書', '清潔', '機電', '保全', '臨時保全'];
+        let downloadUIReady = false;
+        let reportPreviewState = null;
+        let pendingConfirmAction = null;
+        let isPublicView = false;
+        let sharePublicUrl = '';
+        let cameraStream = null;
+        let cameraFacingMode = 'environment';
+        let capturedPhotoData = null;
+
+        function normalizeKey(v) {
+            return String(v || '').replace(/\uFEFF/g, '').trim();
+        }
+
+        function normalizeInspectionItems(raw) {
+            const list = Array.isArray(raw) ? raw : [];
+            const normalized = [];
+            const seen = new Set();
+            for (const it of list) {
+                if (typeof it === 'string') {
+                    const text = normalizeKey(it);
+                    if (!text) continue;
+                    const id = `text_${text}`;
+                    if (seen.has(id)) continue;
+                    seen.add(id);
+                    normalized.push({ id, text, period: 'daily' });
+                    continue;
+                }
+                if (it && typeof it === 'object') {
+                    const id = normalizeKey(it.id || '');
+                    const text = normalizeKey(it.text || it.name || '');
+                    if (!text) continue;
+                    const finalId = id || `text_${text}`;
+                    if (seen.has(finalId)) continue;
+                    seen.add(finalId);
+                    normalized.push({ 
+                        id: finalId, 
+                        text, 
+                        period: it.period || 'daily',
+                        timesPerDay: it.timesPerDay || 1,
+                        dayOfWeek: it.dayOfWeek || 0,
+                        dayOfMonth: it.dayOfMonth || 1
+                    });
+                }
+            }
+            if (normalized.length === 0) {
+                normalized.push({ id: 'default_patrol_point_confirm', text: '巡邏點確認', period: 'daily' });
+            }
+            return normalized;
+        }
+
+        function normalizeInspectionItemsByCode(raw) {
+            const obj = (raw && typeof raw === 'object') ? raw : {};
+            const out = {};
+            Object.keys(obj).forEach((k) => {
+                const code = normalizeKey(k);
+                if (!code) return;
+                out[code] = normalizeInspectionItems(obj[k]);
+            });
+            return out;
+        }
+
+        function getDefaultInspectionItems() {
+            const items = normalizeInspectionItems(defaultInspectionItems);
+            return items;
+        }
+
+        function getInspectionItemsForCode(code) {
+            const c = normalizeKey(code);
+            const fromMap = c ? inspectionItemsByCode[c] : null;
+            const items = Array.isArray(fromMap) ? fromMap : getDefaultInspectionItems();
+            return normalizeInspectionItems(items);
+        }
+
+        function resolveInspectionTargetLabel(code) {
+            const c = normalizeKey(code);
+            if (!c) return '';
+            const data = locationMap[c];
+            let name = '';
+            if (data) {
+                if (typeof data === 'string') {
+                    name = normalizeKey(data);
+                } else if (data && typeof data === 'object') {
+                    name = normalizeKey(data.name || '');
+                }
+            }
+            return name ? `${name}（${c}）` : c;
+        }
+
+        function renderInspectionSettingsList() {
+            const listEl = document.getElementById('inspection-items-list');
+            if (!listEl) return;
+            const items = Array.isArray(inspectionEditingItems) ? inspectionEditingItems : [];
+            listEl.innerHTML = items.map(it => {
+                const id = normalizeKey(it.id);
+                const text = normalizeKey(it.text);
+                const period = it.period || 'daily';
+                const periodLabel = getPeriodLabel(period);
+                return `
+                    <div class="flex items-center justify-between bg-white border border-gray-100 rounded-xl p-3">
+                        <div class="font-bold text-gray-700">${escapeHtml(text)}</div>
+                        <div class="flex items-center gap-2">
+                            <button onclick='openItemPeriodSettingsModal(${JSON.stringify(id)})' class="text-sm bg-gray-100 hover:bg-gray-200 px-3 py-1 rounded-lg font-bold text-gray-700 transition">${periodLabel}</button>
+                            <button onclick='removeInspectionItem(${JSON.stringify(id)})' class="px-3 py-1 rounded-xl bg-gray-100 text-gray-700 hover:bg-gray-200 text-xs font-bold">刪除</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function getPeriodLabel(period) {
+            const labels = {
+                'everytime': '每次',
+                'daily': '每日',
+                'weekly': '每週',
+                'biweekly': '雙週',
+                'monthly': '每月'
+            };
+            return labels[period] || '每日';
+        }
+
+        let periodEditingItemId = '';
+
+        function openItemPeriodSettingsModal(itemId) {
+            if (!canManageSettings) return;
+            const id = normalizeKey(itemId);
+            if (!id) return;
+            
+            const item = inspectionEditingItems.find(it => normalizeKey(it.id) === id);
+            if (!item) return;
+            
+            periodEditingItemId = id;
+            
+            const locationDiv = document.getElementById('period-settings-location');
+            if (locationDiv) locationDiv.textContent = item.text;
+            
+            selectedPeriod = item.period || 'daily';
+            
+            const timesPerDayInput = document.getElementById('times-per-day');
+            const dayOfWeekSelect = document.getElementById('day-of-week');
+            const biweeklyDayOfWeekSelect = document.getElementById('biweekly-day-of-week');
+            const dayOfMonthInput = document.getElementById('day-of-month');
+            
+            if (timesPerDayInput) timesPerDayInput.value = item.timesPerDay || 1;
+            if (dayOfWeekSelect) dayOfWeekSelect.value = item.dayOfWeek || 0;
+            if (biweeklyDayOfWeekSelect) biweeklyDayOfWeekSelect.value = item.dayOfWeek || 0;
+            if (dayOfMonthInput) dayOfMonthInput.value = item.dayOfMonth || 1;
+            
+            updatePeriodSelection(selectedPeriod);
+            
+            const modal = document.getElementById('period-settings-modal');
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function saveItemPeriodSettings() {
+            if (!canManageSettings) return;
+            const id = periodEditingItemId;
+            if (!id) return;
+            
+            const timesPerDay = parseInt(document.getElementById('times-per-day')?.value) || 1;
+            const dayOfWeek = parseInt(document.getElementById('day-of-week')?.value) || 0;
+            const biweeklyDayOfWeek = parseInt(document.getElementById('biweekly-day-of-week')?.value) || 0;
+            const dayOfMonth = parseInt(document.getElementById('day-of-month')?.value) || 1;
+            
+            inspectionEditingItems = inspectionEditingItems.map(it => {
+                if (normalizeKey(it.id) === id) {
+                    return {
+                        ...it,
+                        period: selectedPeriod,
+                        timesPerDay: timesPerDay,
+                        dayOfWeek: selectedPeriod === 'weekly' ? dayOfWeek : (selectedPeriod === 'biweekly' ? biweeklyDayOfWeek : 0),
+                        dayOfMonth: dayOfMonth
+                    };
+                }
+                return it;
+            });
+            
+            renderInspectionSettingsList();
+            closePeriodSettingsModal();
+        }
+
+        function openInspectionItemsModal(code) {
+            const c = normalizeKey(code);
+            if (!c) return;
+            
+            const data = locationMap[c];
+            let name = '';
+            if (data) {
+                if (typeof data === 'string') {
+                    name = normalizeKey(data);
+                } else if (data && typeof data === 'object') {
+                    name = normalizeKey(data.name || '');
+                }
+            }
+            
+            const items = getInspectionItemsForCode(c);
+            const locationEl = document.getElementById('inspection-items-modal-location');
+            const listEl = document.getElementById('inspection-items-modal-list');
+            
+            // 查找今天的日志中是否有该地点的记录
+            const todayStr = formatYmd(selectedLogsDate);
+            let checkedItemIds = new Set();
+            if (Array.isArray(logs)) {
+                const todayLogs = logs.filter(log => {
+                    const logCode = normalizeKey(log.code || log.location || '');
+                    if (logCode !== c) return false;
+                    
+                    // 检查日期是否匹配
+                    let logDate = log.createdAt;
+                    if (logDate && typeof logDate.toDate === 'function') {
+                        logDate = logDate.toDate();
+                    }
+                    if (logDate instanceof Date) {
+                        return formatYmd(logDate) === todayStr;
+                    }
+                    return false;
+                });
+                
+                if (todayLogs.length > 0) {
+                    const latestLog = todayLogs[todayLogs.length - 1];
+                    const ids = Array.isArray(latestLog.inspectionCheckedIds) ? latestLog.inspectionCheckedIds : [];
+                    checkedItemIds = new Set(ids.map(normalizeKey));
+                }
+            }
+            
+            if (locationEl) locationEl.textContent = name || c;
+            if (listEl) {
+                if (items.length === 0) {
+                    listEl.innerHTML = '<p class="text-center text-gray-500">沒有檢查項目</p>';
+                } else {
+                    listEl.innerHTML = items.map((item, index) => {
+                        const periodLabel = getPeriodLabel(item.period);
+                        let extraInfo = '';
+                        const itemId = normalizeKey(item.id);
+                        const isCompleted = checkedItemIds.has(itemId);
+                        
+                        if (item.period === 'everytime' && item.timesPerDay) {
+                            extraInfo = ` (${item.timesPerDay}次/天)`;
+                        } else if (item.period === 'weekly' && item.dayOfWeek !== undefined) {
+                            const dayLabels = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+                            extraInfo = ` (${dayLabels[item.dayOfWeek]})`;
+                        } else if (item.period === 'biweekly' && item.dayOfWeek !== undefined) {
+                            const dayLabels = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+                            extraInfo = ` (${dayLabels[item.dayOfWeek]})`;
+                        } else if (item.period === 'monthly' && item.dayOfMonth) {
+                            extraInfo = ` (${item.dayOfMonth}日)`;
+                        }
+                        
+                        const bgClass = isCompleted ? 'bg-green-100 border-green-200' : 'bg-gray-50 border-gray-100';
+                        
+                        return `
+                            <div class="flex items-center justify-between ${bgClass} rounded-xl p-3 border">
+                                <span class="font-bold ${isCompleted ? 'text-green-700' : 'text-gray-700'}">${index + 1}. ${escapeHtml(item.text)}</span>
+                                <div class="flex items-center gap-2">
+                                    ${isCompleted ? '<span class="text-xs font-bold text-green-700">已完成</span>' : ''}
+                                    <span class="text-xs ${isCompleted ? 'text-green-500' : 'text-gray-500'}">${periodLabel}${extraInfo}</span>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                }
+            }
+            
+            const modal = document.getElementById('inspection-items-modal');
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeInspectionItemsModal() {
+            const modal = document.getElementById('inspection-items-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function openInspectionSettingsModal(code) {
+            if (!canManageSettings) return;
+            const c = normalizeKey(code);
+            if (!c) return;
+            inspectionEditingCode = c;
+            inspectionEditingItems = getInspectionItemsForCode(c);
+            const modal = document.getElementById('inspection-settings-modal');
+            if (!modal) return;
+            const targetEl = document.getElementById('inspection-settings-target');
+            if (targetEl) targetEl.textContent = resolveInspectionTargetLabel(c);
+            renderInspectionSettingsList();
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeInspectionSettingsModal() {
+            const modal = document.getElementById('inspection-settings-modal');
+            if (modal) modal.classList.add('hidden');
+            inspectionEditingCode = '';
+            inspectionEditingItems = [];
+        }
+
+        function addInspectionItemFromInput() {
+            if (!canManageSettings) return;
+            const input = document.getElementById('inspection-new-text');
+            const text = normalizeKey(input ? input.value : '');
+            if (!text) return;
+            const next = Array.isArray(inspectionEditingItems) ? [...inspectionEditingItems] : [];
+            const id = `i_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+            next.push({ id, text });
+            inspectionEditingItems = next;
+            if (input) input.value = '';
+            renderInspectionSettingsList();
+        }
+
+        function removeInspectionItem(id) {
+            if (!canManageSettings) return;
+            const targetId = normalizeKey(id);
+            const next = (Array.isArray(inspectionEditingItems) ? inspectionEditingItems : []).filter(it => normalizeKey(it.id) !== targetId);
+            inspectionEditingItems = next.length > 0 ? next : [{ id: 'default_patrol_point_confirm', text: '巡邏點確認' }];
+            renderInspectionSettingsList();
+        }
+
+        async function saveInspectionItems() {
+            if (!canManageSettings) return;
+            if (!settingsDocRef || !dbUser) return;
+            const c = normalizeKey(inspectionEditingCode);
+            if (!c) return;
+            const cleaned = normalizeInspectionItems(inspectionEditingItems);
+            try {
+                const updates = {
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    updatedBy: dbUser.id
+                };
+                updates[`inspectionItemsByCode.${c}`] = cleaned;
+                await settingsDocRef.update(updates);
+                inspectionItemsByCode = { ...(inspectionItemsByCode || {}), [c]: cleaned };
+                inspectionEditingItems = cleaned;
+                closeInspectionSettingsModal();
+            } catch {
+                try {
+                    const setData = {
+                        inspectionItemsByCode: { ...(inspectionItemsByCode || {}), [c]: cleaned },
+                        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                        updatedBy: dbUser.id
+                    };
+                    await settingsDocRef.set(setData, { merge: true });
+                    inspectionItemsByCode = { ...(inspectionItemsByCode || {}), [c]: cleaned };
+                    inspectionEditingItems = cleaned;
+                    closeInspectionSettingsModal();
+                } catch {
+                    alert('儲存巡視項目失敗');
+                }
+            }
+        }
+
+        function shouldShowItemForToday(item) {
+            const today = new Date();
+            const period = item?.period || 'daily';
+            
+            switch (period) {
+                case 'everytime':
+                    // 每次都显示
+                    return true;
+                    
+                case 'daily':
+                    // 每天都显示
+                    return true;
+                    
+                case 'weekly': {
+                    const targetDay = item?.dayOfWeek ?? 0; // 0 = 週日
+                    const todayDay = today.getDay();
+                    return todayDay === targetDay;
+                }
+                    
+                case 'biweekly': {
+                    const targetDay = item?.dayOfWeek ?? 0; // 0 = 週日
+                    const todayDay = today.getDay();
+                    
+                    // 计算当前周数，从1970年开始计算
+                    const startOfYear = new Date(today.getFullYear(), 0, 1);
+                    const weekNumber = Math.ceil((((today - startOfYear) / 86400000) + startOfYear.getDay() + 1) / 7);
+                    
+                    // 奇數週或偶數週才显示
+                    return todayDay === targetDay && (weekNumber % 2 === 1);
+                }
+                    
+                case 'monthly': {
+                    const targetDate = item?.dayOfMonth ?? 1;
+                    const todayDate = today.getDate();
+                    return todayDate === targetDate;
+                }
+                    
+                default:
+                    return true;
+            }
+        }
+
+        function renderInspectionRunItems(items, checkedIds) {
+            const listEl = document.getElementById('inspection-run-items');
+            if (!listEl) return;
+            const list = Array.isArray(items) ? items : [];
+            
+            let filteredList = list;
+            if (list.length === 1) {
+                filteredList = list.filter(it => shouldShowItemForToday(it));
+            }
+            
+            listEl.innerHTML = filteredList.map(it => {
+                const id = normalizeKey(it.id);
+                const text = normalizeKey(it.text);
+                const checked = checkedIds.has(id);
+                return `
+                    <label class="shrink-0 flex items-center gap-3 bg-white border border-gray-200 rounded-xl p-3 cursor-pointer select-none min-w-[220px]">
+                        <input type="checkbox" data-inspection-id="${escapeHtml(id)}" class="w-5 h-5 text-red-600 focus:ring-red-500" ${checked ? 'checked' : ''}>
+                        <span class="font-bold text-gray-800">${escapeHtml(text)}</span>
+                    </label>
+                `;
+            }).join('');
+            const inputs = Array.from(document.querySelectorAll('#inspection-run-items input[type="checkbox"][data-inspection-id]'));
+            inputs.forEach(i => i.addEventListener('change', updateInspectionSelectAllState, { passive: true }));
+            updateInspectionSelectAllState();
+            lucide.createIcons();
+        }
+
+        function toggleInspectionSelectAll() {
+            const selectAll = document.getElementById('inspection-select-all');
+            if (!selectAll) return;
+            const checked = !!selectAll.checked;
+            const inputs = Array.from(document.querySelectorAll('#inspection-run-items input[type="checkbox"][data-inspection-id]'));
+            inputs.forEach(i => { i.checked = checked; });
+            updateInspectionSelectAllState();
+        }
+
+        function updateInspectionSelectAllState() {
+            const selectAll = document.getElementById('inspection-select-all');
+            if (!selectAll) return;
+            const inputs = Array.from(document.querySelectorAll('#inspection-run-items input[type="checkbox"][data-inspection-id]'));
+            const total = inputs.length;
+            const checkedCount = inputs.filter(i => i.checked).length;
+            selectAll.indeterminate = checkedCount > 0 && checkedCount < total;
+            selectAll.checked = total > 0 && checkedCount === total;
+        }
+
+        function openInspectionRunModal(locationName, code, coords) {
+            const modal = document.getElementById('inspection-run-modal');
+            if (!modal) return;
+            const c = normalizeKey(code);
+            const items = getInspectionItemsForCode(c);
+            pendingInspectionScan = { locationName: normalizeKey(locationName), code: c, coords: coords || null, items };
+            const locEl = document.getElementById('inspection-run-location');
+            const codeEl = document.getElementById('inspection-run-code');
+            if (locEl) locEl.textContent = pendingInspectionScan.locationName || '巡邏點';
+            if (codeEl) codeEl.textContent = pendingInspectionScan.code ? `代碼：${pendingInspectionScan.code}` : '';
+            const checked = new Set();
+            renderInspectionRunItems(items, checked);
+            clearPhoto();
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function handlePhotoSelect(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                pendingPhotoData = e.target.result;
+                const previewContainer = document.getElementById('photo-preview-container');
+                const previewImg = document.getElementById('photo-preview');
+                const buttonText = document.getElementById('photo-button-text');
+                const clearBtn = document.getElementById('photo-clear-btn');
+                
+                if (previewImg) previewImg.src = pendingPhotoData;
+                if (previewContainer) previewContainer.classList.remove('hidden');
+                if (buttonText) buttonText.textContent = '重拍';
+                if (clearBtn) clearBtn.classList.remove('hidden');
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function clearPhoto() {
+            pendingPhotoData = null;
+            const previewContainer = document.getElementById('photo-preview-container');
+            const previewImg = document.getElementById('photo-preview');
+            const buttonText = document.getElementById('photo-button-text');
+            const clearBtn = document.getElementById('photo-clear-btn');
+            const photoInput = document.getElementById('photo-input');
+            
+            if (previewContainer) previewContainer.classList.add('hidden');
+            if (previewImg) previewImg.src = '';
+            if (buttonText) buttonText.textContent = '拍照';
+            if (clearBtn) clearBtn.classList.add('hidden');
+            if (photoInput) photoInput.value = '';
+        }
+
+        async function openCameraModal() {
+            const modal = document.getElementById('camera-modal');
+            if (!modal) return;
+            
+            try {
+                const constraints = {
+                    video: {
+                        facingMode: cameraFacingMode,
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                };
+                
+                cameraStream = await navigator.mediaDevices.getUserMedia(constraints);
+                const video = document.getElementById('camera-video');
+                if (video) {
+                    video.srcObject = cameraStream;
+                }
+                
+                modal.classList.remove('hidden');
+            } catch (error) {
+                console.error('Error accessing camera:', error);
+                alert('無法開啟相機，請確認已授權相機權限');
+            }
+        }
+
+        function closeCameraModal() {
+            const modal = document.getElementById('camera-modal');
+            if (!modal) return;
+            
+            if (cameraStream) {
+                cameraStream.getTracks().forEach(track => track.stop());
+                cameraStream = null;
+            }
+            
+            const video = document.getElementById('camera-video');
+            if (video) {
+                video.srcObject = null;
+            }
+            
+            modal.classList.add('hidden');
+        }
+
+        async function switchCamera() {
+            cameraFacingMode = cameraFacingMode === 'environment' ? 'user' : 'environment';
+            
+            if (cameraStream) {
+                cameraStream.getTracks().forEach(track => track.stop());
+            }
+            
+            try {
+                const constraints = {
+                    video: {
+                        facingMode: cameraFacingMode,
+                        width: { ideal: 1920 },
+                        height: { ideal: 1080 }
+                    }
+                };
+                
+                cameraStream = await navigator.mediaDevices.getUserMedia(constraints);
+                const video = document.getElementById('camera-video');
+                if (video) {
+                    video.srcObject = cameraStream;
+                }
+            } catch (error) {
+                console.error('Error switching camera:', error);
+            }
+        }
+
+        function capturePhoto() {
+            const video = document.getElementById('camera-video');
+            const canvas = document.getElementById('camera-canvas');
+            if (!video || !canvas) return;
+            
+            const context = canvas.getContext('2d');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+            
+            capturedPhotoData = canvas.toDataURL('image/jpeg', 0.9);
+            showPhotoPreview();
+        }
+
+        function showPhotoPreview() {
+            const modal = document.getElementById('photo-preview-modal');
+            const img = document.getElementById('photo-preview-full');
+            if (!modal || !img || !capturedPhotoData) return;
+            
+            img.src = capturedPhotoData;
+            modal.classList.remove('hidden');
+        }
+
+        function closePhotoPreviewModal() {
+            const modal = document.getElementById('photo-preview-modal');
+            if (!modal) return;
+            
+            capturedPhotoData = null;
+            modal.classList.add('hidden');
+        }
+
+        function retakePhoto() {
+            const modal = document.getElementById('photo-preview-modal');
+            if (!modal) return;
+            
+            capturedPhotoData = null;
+            modal.classList.add('hidden');
+        }
+
+        function confirmPhoto() {
+            if (!capturedPhotoData) return;
+            
+            pendingPhotoData = capturedPhotoData;
+            
+            const previewContainer = document.getElementById('photo-preview-container');
+            const previewImg = document.getElementById('photo-preview');
+            const buttonText = document.getElementById('photo-button-text');
+            const clearBtn = document.getElementById('photo-clear-btn');
+            
+            if (previewImg) previewImg.src = pendingPhotoData;
+            if (previewContainer) previewContainer.classList.remove('hidden');
+            if (buttonText) buttonText.textContent = '重拍';
+            if (clearBtn) clearBtn.classList.remove('hidden');
+            
+            closePhotoPreviewModal();
+            closeCameraModal();
+        }
+
+        function closeInspectionRunModal() {
+            pendingInspectionScan = null;
+            clearPhoto();
+            closeCameraModal();
+            closePhotoPreviewModal();
+            const modal = document.getElementById('inspection-run-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function confirmInspectionAndCheckIn() {
+            if (!pendingInspectionScan) return;
+            const items = Array.isArray(pendingInspectionScan.items) ? pendingInspectionScan.items : [];
+            const inputs = Array.from(document.querySelectorAll('#inspection-run-items input[type="checkbox"][data-inspection-id]'));
+            const checkedIds = new Set(inputs.filter(x => x.checked).map(x => normalizeKey(x.getAttribute('data-inspection-id'))));
+            if (checkedIds.size === 0) {
+                alert('請至少勾選一個檢視項目');
+                return;
+            }
+            const payload = {
+                items: items.map(it => ({ id: normalizeKey(it.id), text: normalizeKey(it.text) })),
+                checkedIds: Array.from(checkedIds),
+                photo: pendingPhotoData || null
+            };
+            const { locationName, code, coords } = pendingInspectionScan;
+            closeInspectionRunModal();
+            recordCheckIn(locationName, code, coords, payload);
+        }
+
+        function openInspectionStatusModal(logId) {
+            const id = normalizeKey(logId);
+            const target = (logs || []).find(x => normalizeKey(x.id) === id);
+            if (!target) return;
+            const modal = document.getElementById('inspection-status-modal');
+            if (!modal) return;
+
+            const code = normalizeKey(target.code || '');
+            const locationFromLog = normalizeKey(target.location || '');
+            const data = code ? locationMap[code] : null;
+            let mappedLocation = '';
+            if (data) {
+                if (typeof data === 'string') {
+                    mappedLocation = normalizeKey(data);
+                } else if (data && typeof data === 'object') {
+                    mappedLocation = normalizeKey(data.name || '');
+                }
+            }
+            const location = mappedLocation || locationFromLog || code;
+
+            const t = (target.createdAt && typeof target.createdAt.toDate === 'function')
+                ? target.createdAt.toDate()
+                : (typeof target.createdAt === 'number')
+                    ? new Date(target.createdAt)
+                    : (typeof target.createdAt === 'string')
+                        ? new Date(target.createdAt)
+                        : null;
+            const timeStr = t ? t.toLocaleString('zh-TW') : '';
+
+            const locEl = document.getElementById('inspection-status-location');
+            const timeEl = document.getElementById('inspection-status-time');
+            if (locEl) locEl.textContent = location || '巡邏點';
+            if (timeEl) timeEl.textContent = timeStr;
+
+            const photoContainer = document.getElementById('inspection-status-photo-container');
+            const photoImg = document.getElementById('inspection-status-photo');
+            if (target.photo) {
+                if (photoImg) photoImg.src = target.photo;
+                if (photoContainer) photoContainer.classList.remove('hidden');
+            } else {
+                if (photoContainer) photoContainer.classList.add('hidden');
+            }
+
+            const listEl = document.getElementById('inspection-status-items');
+            const items = normalizeInspectionItems(target.inspectionItems || getInspectionItemsForCode(target.code || ''));
+            const checkedIds = new Set(Array.isArray(target.inspectionCheckedIds) ? target.inspectionCheckedIds.map(normalizeKey) : []);
+            if (listEl) {
+                listEl.innerHTML = items.map(it => {
+                    const ok = checkedIds.has(normalizeKey(it.id));
+                    return `
+                        <div class="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3">
+                            <div class="font-bold ${ok ? 'text-green-700' : 'text-gray-700'}">${escapeHtml(normalizeKey(it.text))}</div>
+                            <div class="text-xs font-bold ${ok ? 'text-green-600 bg-green-50 border border-green-200' : 'text-gray-500 bg-gray-50 border border-gray-200'} px-2 py-1 rounded-lg">
+                                ${ok ? '已勾選' : '未勾選'}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            }
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeInspectionStatusModal() {
+            const modal = document.getElementById('inspection-status-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+        
+        function hideAppChrome() {
+            const header = document.getElementById('page-header');
+            const nav = document.getElementById('page-nav');
+            if (header) header.classList.add('hidden');
+            if (nav) nav.classList.add('hidden');
+        }
+
+        function showAppChrome() {
+            const header = document.getElementById('page-header');
+            const nav = document.getElementById('page-nav');
+            if (header) header.classList.remove('hidden');
+            if (nav) nav.classList.toggle('hidden', !!isPublicView);
+        }
+
+        function renderAuthScreen(msg) {
+            hideAppChrome();
+            const main = document.getElementById('app-main');
+            if (!main) return;
+            main.innerHTML = `
+                <div class="mt-10 bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                    <div class="text-lg font-black text-gray-800 mb-2">需要登入</div>
+                    <div class="text-sm text-gray-500 mb-5">${msg || '請先登入後才能查看巡邏頁面。'}</div>
+                    <a href="./" class="inline-flex items-center justify-center w-full bg-red-600 hover:bg-red-700 text-white font-bold rounded-xl py-3 transition-colors">前往登入</a>
+                </div>
+            `;
+        }
+
+        function renderErrorScreen(msg) {
+            hideAppChrome();
+            const main = document.getElementById('app-main');
+            if (!main) return;
+            main.innerHTML = `
+                <div class="mt-10 bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
+                    <div class="text-lg font-black text-gray-800 mb-2">無法載入</div>
+                    <div class="text-sm text-gray-500 mb-5">${msg || '發生錯誤'}</div>
+                    <a href="./" class="inline-flex items-center justify-center w-full bg-gray-800 hover:bg-gray-900 text-white font-bold rounded-xl py-3 transition-colors">返回</a>
+                </div>
+            `;
+        }
+
+        function initFirebaseCompat() {
+            if (!window.FIREBASE_CONFIG) throw new Error('缺少 firebase-config.js');
+            if (!window.firebase) throw new Error('Firebase SDK 載入失敗');
+            if (!firebase.apps || firebase.apps.length === 0) {
+                firebase.initializeApp(window.FIREBASE_CONFIG);
+            }
+            return {
+                auth: firebase.auth(),
+                db: firebase.firestore()
+            };
+        }
+
+        async function loadDbUserByEmail(db, email) {
+            const snap = await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('users')
+                .where('email', '==', String(email || '').trim())
+                .limit(1)
+                .get();
+            if (snap.empty) return null;
+            const doc = snap.docs[0];
+            return { id: doc.id, ...doc.data() };
+        }
+
+        async function resolveRoleName(db, user) {
+            const roleId = String(user?.role || '').trim();
+            if (!roleId) return '';
+            if (roleId === 'admin') return '系統管理員';
+            if (roleId === 'manager') return '管理層';
+            if (roleId === 'hr') return '人事';
+            if (roleId === 'property') return '物業';
+            if (roleId === 'cadre') return '幹部';
+            try {
+                const snap = await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('roles').doc(roleId).get();
+                return snap.exists ? String((snap.data() || {}).name || '').trim() : '';
+            } catch {
+                return '';
+            }
+        }
+
+        function computeCanManage(roleId, roleName) {
+            const key = String(roleId || '').trim().toLowerCase();
+            const name = String(roleName || '').trim();
+            if (key === 'admin' || key === 'manager' || key === 'hr' || key === 'property' || key === 'cadre') return true;
+            return ['系統管理員', '管理層', '人事', '物業', '幹部'].includes(name);
+        }
+
+        function isRoleRestrictedForClear() {
+            const name = String(currentUserRoleName || '').trim();
+            return RESTRICTED_ROLE_NAMES_FOR_CLEAR.includes(name);
+        }
+
+        function applyClearLogsRestriction() {
+            const btn = document.getElementById('clear-logs-btn');
+            if (!btn) return;
+            if (isRoleRestrictedForClear()) {
+                btn.style.setProperty('display', 'none', 'important');
+                btn.setAttribute('data-restricted', '1');
+                btn.setAttribute('disabled', 'disabled');
+            } else {
+                btn.style.removeProperty('display');
+                btn.removeAttribute('data-restricted');
+                btn.removeAttribute('disabled');
+            }
+        }
+
+        function applyDeleteActionGuards() {
+            function isRestrictedAction(targetEl) {
+                if (!isRoleRestrictedForClear()) return false;
+                if (!(targetEl instanceof Element)) return false;
+                const btn = targetEl.closest('button, [onclick], [role="button"]');
+                if (!btn) return false;
+                const onclick = btn.getAttribute('onclick') || '';
+                if (onclick.indexOf('clearLogs(') >= 0 || onclick.indexOf('deleteLog(') >= 0) return true;
+                if (btn.id === 'clear-logs-btn' || btn.getAttribute('data-restricted') === '1') return true;
+                return false;
+            }
+
+            document.addEventListener('click', (e) => {
+                if (!isRestrictedAction(e.target)) return;
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+
+            document.addEventListener('touchend', (e) => {
+                if (!isRestrictedAction(e.target)) return;
+                e.preventDefault();
+                e.stopPropagation();
+            }, { passive: false });
+
+            if (typeof window.clearLogs === 'function') {
+                const origClearLogs = window.clearLogs;
+                window.clearLogs = function () {
+                    if (isRoleRestrictedForClear()) return;
+                    return origClearLogs.apply(this, arguments);
+                };
+            }
+            if (typeof window.deleteLog === 'function') {
+                const origDeleteLog = window.deleteLog;
+                window.deleteLog = function () {
+                    if (isRoleRestrictedForClear()) return;
+                    return origDeleteLog.apply(this, arguments);
+                };
+            }
+        }
+
+        function resolveAllowedCommunityIds(u) {
+            if (!u) return [];
+            if (String(u.role || '') === 'admin') return ['*'];
+            const ids = Array.isArray(u.communityIds) ? u.communityIds : [];
+            if (u.communityId) ids.push(u.communityId);
+            return Array.from(new Set(ids.map(x => String(x).trim().toUpperCase()).filter(Boolean)));
+        }
+
+        function getRequestedCommunityId() {
+            const params = new URLSearchParams(window.location.search || '');
+            return String(params.get('communityId') || '').trim().toUpperCase();
+        }
+
+        function getIsPublicMode() {
+            const params = new URLSearchParams(window.location.search || '');
+            return String(params.get('public') || '') === '1';
+        }
+
+        function setPageTitle() {
+            const el = document.getElementById('page-title');
+            if (el) el.textContent = selectedCommunityName ? `${selectedCommunityName} 巡邏` : '智慧巡邏系統';
+            document.title = selectedCommunityName ? `${selectedCommunityName} 巡邏` : '巡邏打卡系統';
+        }
+
+        function formatDateLabel(d) {
+            if (!d) return '';
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            const w = ['日', '一', '二', '三', '四', '五', '六'][d.getDay()];
+            return `${y}/${m}/${day} (週${w})`;
+        }
+
+        function formatYmd(d) {
+            if (!d) return '';
+            const y = d.getFullYear();
+            const m = String(d.getMonth() + 1).padStart(2, '0');
+            const day = String(d.getDate()).padStart(2, '0');
+            return `${y}-${m}-${day}`;
+        }
+
+        function updateLogsDateLabel() {
+            const el = document.getElementById('logs-date-label');
+            if (!el) return;
+            el.textContent = formatDateLabel(selectedLogsDate);
+            syncLogsDateNav();
+        }
+
+        function syncLogsDateNav() {
+            const nextBtn = document.getElementById('logs-next-btn');
+            if (!nextBtn) return;
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const current = new Date(selectedLogsDate);
+            current.setHours(0, 0, 0, 0);
+            const isFuture = current.getTime() > today.getTime();
+            if (isFuture) {
+                selectedLogsDate = new Date(today);
+                const label = document.getElementById('logs-date-label');
+                if (label) label.textContent = formatDateLabel(selectedLogsDate);
+            }
+            const atToday = new Date(selectedLogsDate).setHours(0, 0, 0, 0) >= today.getTime();
+            nextBtn.classList.toggle('hidden', atToday);
+        }
+
+        function subscribeLogsForDate(d) {
+            if (!settingsDocRef) return;
+            if (logsUnsub) { try { logsUnsub(); } catch {} logsUnsub = null; }
+
+            const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0, 0);
+            const end = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0);
+            const startTs = firebase.firestore.Timestamp.fromDate(start);
+            const endTs = firebase.firestore.Timestamp.fromDate(end);
+
+            const logsQuery = settingsDocRef
+                .collection('logs')
+                .where('createdAt', '>=', startTs)
+                .where('createdAt', '<', endTs)
+                .orderBy('createdAt', 'desc')
+                .limit(200);
+
+            logsUnsub = logsQuery.onSnapshot((snapshot) => {
+                const list = [];
+                snapshot.forEach((doc) => list.push({ id: doc.id, ...doc.data() }));
+                logs = list;
+                updatePatrolCount();
+                renderPatrolPointsTags();
+                if (!document.getElementById('view-logs')?.classList.contains('hidden')) renderLogs();
+            }, () => {
+                logs = [];
+                updatePatrolCount();
+                renderPatrolPointsTags();
+                const container = document.getElementById('logs-container');
+                if (container) {
+                    container.innerHTML = `<div class="text-center py-10 text-gray-400"><i data-lucide="alert-triangle" size="48" class="mx-auto mb-2 opacity-20"></i><p>無法讀取巡邏記錄</p></div>`;
+                    lucide.createIcons();
+                }
+            });
+        }
+
+        function changeLogDate(deltaDays) {
+            const next = new Date(selectedLogsDate);
+            next.setDate(next.getDate() + (Number(deltaDays) || 0));
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const nextDay = new Date(next);
+            nextDay.setHours(0, 0, 0, 0);
+            if (nextDay.getTime() > today.getTime()) {
+                return;
+            }
+            selectedLogsDate = next;
+            updateLogsDateLabel();
+            renderPatrolPointsTags();
+            subscribeLogsForDate(selectedLogsDate);
+            renderLogs();
+        }
+
+        function openLogsDatePicker() {
+            const base = selectedLogsDate instanceof Date ? selectedLogsDate : new Date();
+            logsCalendarYm = { y: base.getFullYear(), m: base.getMonth() };
+            logsCalendarMarkedDays = null;
+            const modal = document.getElementById('logs-calendar-modal');
+            if (modal) modal.classList.remove('hidden');
+            renderLogsCalendar(true).catch(() => {});
+        }
+
+        function closeLogsCalendarModal() {
+            const modal = document.getElementById('logs-calendar-modal');
+            if (modal) modal.classList.add('hidden');
+            logsCalendarYm = null;
+            logsCalendarMarkedDays = null;
+        }
+
+        function changeLogsCalendarMonth(delta) {
+            if (!logsCalendarYm) return;
+            const d = Number(delta) || 0;
+            if (d === 0) return;
+            const next = new Date(logsCalendarYm.y, logsCalendarYm.m + d, 1);
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            if (next.getFullYear() > today.getFullYear() || (next.getFullYear() === today.getFullYear() && next.getMonth() > today.getMonth())) {
+                return;
+            }
+            logsCalendarYm = { y: next.getFullYear(), m: next.getMonth() };
+            renderLogsCalendar(true).catch(() => {});
+        }
+
+        async function loadLogsCalendarMarkedDays(year, month) {
+            if (!settingsDocRef) return new Set();
+            const start = new Date(year, month, 1, 0, 0, 0, 0);
+            const end = new Date(year, month + 1, 1, 0, 0, 0, 0);
+            const startTs = firebase.firestore.Timestamp.fromDate(start);
+            const endTs = firebase.firestore.Timestamp.fromDate(end);
+            const marked = new Set();
+            try {
+                const snap = await settingsDocRef
+                    .collection('logs')
+                    .where('createdAt', '>=', startTs)
+                    .where('createdAt', '<', endTs)
+                    .orderBy('createdAt', 'asc')
+                    .limit(2000)
+                    .get();
+                snap.forEach((doc) => {
+                    const raw = (doc.data() || {}).createdAt;
+                    let t = null;
+                    if (raw && typeof raw.toDate === 'function') t = raw.toDate();
+                    else if (typeof raw === 'number') t = new Date(raw);
+                    else if (typeof raw === 'string') t = new Date(raw);
+                    if (t && !isNaN(t.getTime())) {
+                        marked.add(`${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`);
+                    }
+                });
+            } catch (_) {}
+            return marked;
+        }
+
+        async function renderLogsCalendar(refreshMarked) {
+            if (!logsCalendarYm) return;
+            const { y, m } = logsCalendarYm;
+            const titleEl = document.getElementById('logs-calendar-title');
+            const gridEl = document.getElementById('logs-calendar-grid');
+            if (titleEl) titleEl.textContent = `${y} 年 ${pad2(m + 1)} 月`;
+            if (!gridEl) return;
+
+            if (refreshMarked !== false) {
+                logsCalendarMarkedDays = null;
+                loadLogsCalendarMarkedDays(y, m).then((set) => {
+                    logsCalendarMarkedDays = set;
+                    if (logsCalendarYm && logsCalendarYm.y === y && logsCalendarYm.m === m) {
+                        renderLogsCalendar(false).catch(() => {});
+                    }
+                }).catch(() => {});
+            }
+
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const sel = selectedLogsDate instanceof Date ? new Date(selectedLogsDate.getFullYear(), selectedLogsDate.getMonth(), selectedLogsDate.getDate()) : null;
+            const marked = logsCalendarMarkedDays || new Set();
+
+            const first = new Date(y, m, 1);
+            const firstDow = first.getDay();
+            const daysInMonth = new Date(y, m + 1, 0).getDate();
+            const cells = [];
+            for (let i = 0; i < firstDow; i++) cells.push(null);
+            for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+            while (cells.length % 7 !== 0) cells.push(null);
+
+            const todayKey = `${today.getFullYear()}-${pad2(today.getMonth() + 1)}-${pad2(today.getDate())}`;
+            const selKey = sel ? `${sel.getFullYear()}-${pad2(sel.getMonth() + 1)}-${pad2(sel.getDate())}` : '';
+
+            gridEl.innerHTML = cells.map((d) => {
+                if (d === null) return `<div class="h-9"></div>`;
+                const cellDate = new Date(y, m, d, 0, 0, 0, 0);
+                const isFuture = cellDate.getTime() > today.getTime();
+                const key = `${y}-${pad2(m + 1)}-${pad2(d)}`;
+                const isToday = key === todayKey;
+                const isSelected = key === selKey;
+                const isMarked = marked.has(key);
+
+                const base = 'relative h-9 flex items-center justify-center rounded-lg text-sm transition select-none';
+                let cls = base;
+                if (isFuture) {
+                    cls += ' text-gray-300 cursor-not-allowed';
+                } else {
+                    cls += ' cursor-pointer hover:bg-gray-100';
+                }
+                if (isMarked && !isFuture) {
+                    cls += ' bg-green-500 text-white font-bold hover:bg-green-600';
+                }
+                let ring = '';
+                let textExtra = '';
+                if (isSelected && !isMarked) {
+                    ring = ' ring-2 ring-red-500 bg-red-50 text-red-600 font-bold';
+                } else if (isSelected && isMarked) {
+                    ring = ' ring-2 ring-red-500';
+                } else if (isToday && !isMarked && !isFuture) {
+                    textExtra = ' font-bold text-red-600';
+                }
+                const clickHandler = isFuture ? '' : `pickLogsCalendarDate(${y}, ${m}, ${d})`;
+                return `<div role="button" tabindex="${isFuture ? '-1' : '0'}" class="${cls}${ring}${textExtra}" ${clickHandler ? `onclick="${clickHandler}"` : ''}>${d}</div>`;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        function pickLogsCalendarDate(y, m, d) {
+            const next = new Date(Number(y) || 0, Number(m) || 0, Number(d) || 1, 0, 0, 0, 0);
+            if (isNaN(next.getTime())) return;
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            if (next.getTime() > today.getTime()) return;
+            selectedLogsDate = next;
+            updateLogsDateLabel();
+            renderPatrolPointsTags();
+            subscribeLogsForDate(selectedLogsDate);
+            renderLogs();
+            closeLogsCalendarModal();
+        }
+
+        function pad2(n) {
+            return String(n).padStart(2, '0');
+        }
+
+        function toInputMonth(d) {
+            return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}`;
+        }
+
+        function toInputDate(d) {
+            return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+        }
+
+        function escapeHtml(s) {
+            return String(s || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function getDownloadMode() {
+            const el = document.querySelector('input[name="download-mode"]:checked');
+            return el ? String(el.value) : 'month';
+        }
+
+        function syncDownloadMode() {
+            const mode = getDownloadMode();
+            const monthRow = document.getElementById('download-month-row');
+            const rangeRow = document.getElementById('download-range-row');
+            if (monthRow) monthRow.classList.toggle('hidden', mode !== 'month');
+            if (rangeRow) rangeRow.classList.toggle('hidden', mode !== 'range');
+        }
+
+        function initDownloadUI() {
+            if (downloadUIReady) return;
+            downloadUIReady = true;
+
+            const now = new Date();
+            const monthEl = document.getElementById('download-month');
+            const startEl = document.getElementById('download-start');
+            const endEl = document.getElementById('download-end');
+            if (monthEl) monthEl.value = toInputMonth(now);
+            if (startEl) {
+                const s = new Date(now);
+                s.setDate(s.getDate() - 6);
+                startEl.value = toInputDate(s);
+            }
+            if (endEl) endEl.value = toInputDate(now);
+
+            document.querySelectorAll('input[name="download-mode"]').forEach((x) => {
+                x.addEventListener('change', () => syncDownloadMode());
+            });
+            syncDownloadMode();
+            lucide.createIcons();
+        }
+
+        async function fetchLogsBetween(startDate, endExclusiveDate) {
+            if (!settingsDocRef) return [];
+            const startTs = firebase.firestore.Timestamp.fromDate(startDate);
+            const endTs = firebase.firestore.Timestamp.fromDate(endExclusiveDate);
+            const out = [];
+            let lastDoc = null;
+            for (let i = 0; i < 20; i++) {
+                let q = settingsDocRef
+                    .collection('logs')
+                    .where('createdAt', '>=', startTs)
+                    .where('createdAt', '<', endTs)
+                    .orderBy('createdAt', 'asc')
+                    .limit(500);
+                if (lastDoc) q = q.startAfter(lastDoc);
+                const snap = await q.get();
+                if (snap.empty) break;
+                snap.docs.forEach((doc) => out.push({ id: doc.id, ...doc.data() }));
+                if (snap.docs.length < 500) break;
+                lastDoc = snap.docs[snap.docs.length - 1];
+            }
+            return out.filter(x => x && x.createdAt && typeof x.createdAt.toDate === 'function');
+        }
+
+        function buildPdfHtml(rows, titleText) {
+            const printDate = `${new Date().getFullYear()}/${pad2(new Date().getMonth() + 1)}/${pad2(new Date().getDate())}`;
+            const header = `
+                <div style="font-size: 16px; font-weight: 800; text-align: center; margin: 0 0 10px 0;">
+                    ${escapeHtml(titleText)}
+                </div>
+            `;
+
+            const tableHeader = `
+                <tr>
+                    <th>日期時間</th>
+                    <th>地點名稱</th>
+                    <th>Code碼</th>
+                    <th>巡邏打卡者</th>
+                    <th>GPS座標</th>
+                    <th>當日打卡次數</th>
+                    <th>審核</th>
+                    <th>備註</th>
+                </tr>
+            `;
+
+            const tableRows = rows.map(r => `
+                <tr>
+                    <td>${escapeHtml(r.datetime)}</td>
+                    <td>${escapeHtml(r.location)}</td>
+                    <td>${escapeHtml(r.code)}</td>
+                    <td>${escapeHtml(r.guard)}</td>
+                    <td>${escapeHtml(r.gps)}</td>
+                    <td>${escapeHtml(r.nth)}</td>
+                    <td></td>
+                    <td></td>
+                </tr>
+            `).join('');
+
+            const footer = `
+                <div style="display:flex; justify-content: space-between; margin-top: 10px; font-size: 12px;">
+                    <div>列印日期：${escapeHtml(printDate)}</div>
+                    <div>簽核：</div>
+                </div>
+            `;
+
+            return `
+                <div style="font-family: 'Noto Sans TC', sans-serif; color: #111827; font-size: 12px;">
+                    <style>
+                        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+                        th, td { border: 1px solid #111827; padding: 6px 6px; vertical-align: top; word-break: break-word; }
+                        th { background: #f3f4f6; font-weight: 700; text-align: center; }
+                    </style>
+                    ${header}
+                    <table>
+                        <thead>${tableHeader}</thead>
+                        <tbody>${tableRows}</tbody>
+                    </table>
+                    ${footer}
+                </div>
+            `;
+        }
+
+        function openReportPreview(titleText, rows, fileSafe) {
+            const contentEl = document.getElementById('report-preview-content');
+            if (contentEl) contentEl.innerHTML = buildPdfHtml(rows, titleText);
+            reportPreviewState = { titleText, rows, fileSafe };
+            const modal = document.getElementById('report-preview-modal');
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeReportPreview() {
+            const modal = document.getElementById('report-preview-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function printReport() {
+            if (!reportPreviewState) return;
+            const { titleText, rows, fileSafe } = reportPreviewState;
+            const bodyHtml = buildPdfHtml(rows, titleText);
+            const docHtml = `<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(fileSafe || titleText || '巡邏打卡明細')}</title>
+  <style>
+    @page { size: A4 portrait; margin: 10mm; }
+    html, body { margin: 0; padding: 0; }
+  </style>
+</head>
+<body>
+  ${bodyHtml}
+</body>
+</html>`;
+
+            const w = window.open('', '_blank');
+            if (!w) {
+                alert('瀏覽器阻擋彈出視窗，請允許後再試一次');
+                return;
+            }
+            w.document.open();
+            w.document.write(docHtml);
+            w.document.close();
+            w.focus();
+            setTimeout(() => {
+                try { w.print(); } catch {}
+            }, 250);
+        }
+
+        async function downloadPdf() {
+            if (!canManageSettings) return;
+            if (!settingsDocRef) return;
+            initDownloadUI();
+            syncDownloadMode();
+
+            const statusEl = document.getElementById('download-status');
+            const btn = document.getElementById('download-pdf-btn');
+            if (btn) btn.disabled = true;
+            if (statusEl) statusEl.textContent = '讀取資料中...';
+
+            try {
+                const mode = getDownloadMode();
+                let start = null;
+                let endExclusive = null;
+                let rangeLabel = '';
+
+                if (mode === 'month') {
+                    const monthStr = String(document.getElementById('download-month')?.value || '');
+                    const [yStr, mStr] = monthStr.split('-');
+                    const y = Number(yStr);
+                    const m = Number(mStr);
+                    if (!y || !m) throw new Error('請選擇月份');
+                    start = new Date(y, m - 1, 1, 0, 0, 0, 0);
+                    endExclusive = new Date(y, m, 1, 0, 0, 0, 0);
+                    rangeLabel = `${y}/${pad2(m)}`;
+                } else {
+                    const s = String(document.getElementById('download-start')?.value || '');
+                    const e = String(document.getElementById('download-end')?.value || '');
+                    if (!s || !e) throw new Error('請選擇日期區間');
+                    const [sy, sm, sd] = s.split('-').map(Number);
+                    const [ey, em, ed] = e.split('-').map(Number);
+                    start = new Date(sy, (sm || 1) - 1, sd || 1, 0, 0, 0, 0);
+                    const end = new Date(ey, (em || 1) - 1, ed || 1, 0, 0, 0, 0);
+                    endExclusive = new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1, 0, 0, 0, 0);
+                    rangeLabel = `${start.getFullYear()}/${pad2(start.getMonth() + 1)}/${pad2(start.getDate())}-${end.getFullYear()}/${pad2(end.getMonth() + 1)}/${pad2(end.getDate())}`;
+                }
+
+                const raw = await fetchLogsBetween(start, endExclusive);
+                if (statusEl) statusEl.textContent = `資料筆數：${raw.length}，產生 PDF 中...`;
+
+                const asc = raw
+                    .map(x => {
+                        const dt = x.createdAt.toDate();
+                        return { ...x, __dt: dt };
+                    })
+                    .sort((a, b) => a.__dt - b.__dt);
+
+                const dateKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+                const totals = new Map();
+                asc.forEach(x => {
+                    const k = dateKey(x.__dt);
+                    totals.set(k, (totals.get(k) || 0) + 1);
+                });
+                const seq = new Map();
+
+                const rows = asc.map(x => {
+                    const dt = x.__dt;
+                    const k = dateKey(dt);
+                    const next = (seq.get(k) || 0) + 1;
+                    seq.set(k, next);
+                    const total = totals.get(k) || next;
+                    const code = normalizeKey(x.code || '');
+                    const data = code ? locationMap[code] : null;
+                    let mappedLocation = '';
+                    if (data) {
+                        if (typeof data === 'string') {
+                            mappedLocation = normalizeKey(data);
+                        } else if (data && typeof data === 'object') {
+                            mappedLocation = normalizeKey(data.name || '');
+                        }
+                    }
+                    const loc = mappedLocation || normalizeKey(x.location || '') || code;
+                    const guard = normalizeKey(x.userName || x.userId || '');
+                    const gps = (typeof x.lat === 'number' && typeof x.lng === 'number') ? `${x.lat.toFixed(6)}, ${x.lng.toFixed(6)}` : '';
+                    const datetime = dt.toLocaleString('zh-TW');
+                    return {
+                        datetime,
+                        location: loc,
+                        code,
+                        guard,
+                        gps,
+                        nth: `${next}/${total}`
+                    };
+                });
+
+                const titleText = `${selectedCommunityName}${rangeLabel}巡邏打卡明細`;
+                const fileSafe = `${selectedCommunityName}_${rangeLabel}_巡邏打卡明細`.replace(/[\\/:*?"<>|]/g, '_');
+                openReportPreview(titleText, rows, fileSafe);
+                if (statusEl) statusEl.textContent = `資料筆數：${raw.length}`;
+            } catch (e) {
+                if (statusEl) statusEl.textContent = '';
+                alert(e && e.message ? e.message : '下載失敗');
+            } finally {
+                try { document.getElementById('download-pdf-btn')?.blur(); } catch {}
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        async function initPublicPage() {
+            isPublicView = true;
+            canManageSettings = false;
+            selectedCommunityId = getRequestedCommunityId();
+            if (!selectedCommunityId) {
+                renderErrorScreen('未指定社區，請使用 ?public=1&communityId=社區編號 開啟');
+                return;
+            }
+
+            const connectionEl = document.getElementById('connection-status');
+            if (connectionEl) connectionEl.classList.add('hidden');
+            const userCard = document.getElementById('user-card');
+            if (userCard) userCard.classList.add('hidden');
+            const patrolPointsCard = document.getElementById('patrol-points-card');
+            if (patrolPointsCard) patrolPointsCard.classList.add('hidden');
+            const nav = document.getElementById('page-nav');
+            if (nav) nav.classList.add('hidden');
+            const clearBtn = document.getElementById('clear-logs-btn');
+            if (clearBtn) clearBtn.classList.add('hidden');
+            const logsActions = document.getElementById('logs-actions');
+            if (logsActions) logsActions.classList.add('hidden');
+
+            const { db: firestore } = initFirebaseCompat();
+            db = firestore;
+            settingsDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('community_patrols').doc(selectedCommunityId);
+
+            try {
+                const commSnap = await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('communities')
+                    .doc(selectedCommunityId)
+                    .get();
+                if (commSnap.exists) {
+                    const comm = commSnap.data() || {};
+                    if (comm.disabled) {
+                        renderErrorScreen('社區已暫停使用。');
+                        return;
+                    }
+                    selectedCommunityName = String(comm.name || '').trim();
+                }
+            } catch {}
+            if (!selectedCommunityName) selectedCommunityName = selectedCommunityId;
+
+            if (settingsUnsub) { try { settingsUnsub(); } catch {} settingsUnsub = null; }
+            settingsUnsub = settingsDocRef.onSnapshot((snap) => {
+                const data = snap && snap.exists ? (snap.data() || {}) : {};
+                const map = data.locationMap && typeof data.locationMap === 'object' ? data.locationMap : {};
+                const normalized = {};
+                Object.keys(map || {}).forEach((k) => {
+                    const nk = normalizeKey(k);
+                    if (!nk) return;
+                    const v = map[k];
+                    if (typeof v === 'object' && v !== null && v.name) {
+                        normalized[nk] = {
+                            name: normalizeKey(v.name),
+                            createdAt: v.createdAt || null,
+                            period: v.period || 'daily',
+                            timesPerDay: v.timesPerDay || 1,
+                            dayOfWeek: v.dayOfWeek || 0,
+                            dayOfMonth: v.dayOfMonth || 1
+                        };
+                    } else {
+                        normalized[nk] = {
+                            name: normalizeKey(v),
+                            createdAt: null,
+                            period: 'daily',
+                            timesPerDay: 1,
+                            dayOfWeek: 0,
+                            dayOfMonth: 1
+                        };
+                    }
+                });
+                locationMap = normalized;
+                defaultInspectionItems = normalizeInspectionItems(data.defaultInspectionItems || data.inspectionItems || []);
+                inspectionItemsByCode = normalizeInspectionItemsByCode(data.inspectionItemsByCode || {});
+                renderPatrolPointsTags();
+            }, () => {});
+
+            setPageTitle();
+            showAppChrome();
+
+            document.querySelectorAll('.view-content').forEach(v => v.classList.add('hidden'));
+            const logsView = document.getElementById('view-logs');
+            if (logsView) logsView.classList.remove('hidden');
+
+            selectedLogsDate = new Date();
+            updateLogsDateLabel();
+            subscribeLogsForDate(selectedLogsDate);
+            renderLogs();
+        }
+
+        async function initPage() {
+            isPublicView = false;
+            const { auth, db: firestore } = initFirebaseCompat();
+            db = firestore;
+
+            const current = await new Promise(resolve => auth.onAuthStateChanged(u => resolve(u)));
+            if (!current) {
+                renderAuthScreen('請先登入後才能查看巡邏頁面。');
+                return;
+            }
+            fbUser = current;
+
+            const email = current.email || '';
+            if (!email) {
+                renderErrorScreen('登入帳號缺少 Email，無法取得使用者資料');
+                return;
+            }
+
+            dbUser = await loadDbUserByEmail(db, email);
+            if (!dbUser) {
+                renderErrorScreen('找不到此帳號的使用者資料');
+                return;
+            }
+
+            const roleName = await resolveRoleName(db, dbUser);
+            currentUserRoleName = roleName;
+            canManageSettings = computeCanManage(dbUser.role, roleName);
+            applyClearLogsRestriction();
+            applyDeleteActionGuards();
+            const settingsNavBtn = document.getElementById('nav-settings');
+            if (settingsNavBtn) settingsNavBtn.classList.toggle('hidden', !canManageSettings);
+            const downloadNavBtn = document.getElementById('nav-download');
+            if (downloadNavBtn) downloadNavBtn.classList.toggle('hidden', !canManageSettings);
+
+            const allowed = resolveAllowedCommunityIds(dbUser);
+            const isAdmin = allowed.includes('*');
+
+            let communityId = getRequestedCommunityId();
+            if (!communityId) {
+                const fallback = (Array.isArray(dbUser.communityIds) && dbUser.communityIds[0]) ? dbUser.communityIds[0] : (dbUser.communityId || '');
+                communityId = String(fallback || '').trim().toUpperCase();
+            }
+            if (!communityId) {
+                renderErrorScreen('未指定社區，請使用 ?communityId=社區編號 開啟');
+                return;
+            }
+
+            const normalizedCommunityId = String(communityId || '').trim().toUpperCase();
+            if (!isAdmin && !allowed.includes(normalizedCommunityId)) {
+                renderErrorScreen('你沒有權限查看此社區的巡邏頁面');
+                return;
+            }
+
+            selectedCommunityId = normalizedCommunityId;
+
+            try {
+                const commSnap = await db.collection('artifacts').doc(appId).collection('public').doc('data').collection('communities')
+                    .doc(selectedCommunityId)
+                    .get();
+                if (commSnap.exists) {
+                    const comm = commSnap.data() || {};
+                    if (comm.disabled) {
+                        renderErrorScreen('社區已暫停使用。');
+                        return;
+                    }
+                    selectedCommunityName = String(comm.name || '').trim();
+                }
+            } catch {}
+
+            if (!selectedCommunityName) {
+                renderErrorScreen(`找不到社區名稱：${selectedCommunityId}`);
+                return;
+            }
+
+            settingsDocRef = db.collection('artifacts').doc(appId).collection('public').doc('data').collection('community_patrols').doc(selectedCommunityId);
+
+            const guardNameEl = document.getElementById('guard-name');
+            if (guardNameEl) {
+                guardNameEl.value = String(dbUser.name || dbUser.email || '未知人員');
+                guardNameEl.disabled = true;
+            }
+
+            if (settingsUnsub) { try { settingsUnsub(); } catch {} settingsUnsub = null; }
+            settingsUnsub = settingsDocRef.onSnapshot((snap) => {
+                const data = snap && snap.exists ? (snap.data() || {}) : {};
+                const map = data.locationMap && typeof data.locationMap === 'object' ? data.locationMap : {};
+                const normalized = {};
+                Object.keys(map || {}).forEach((k) => {
+                    const nk = normalizeKey(k);
+                    if (!nk) return;
+                    const v = map[k];
+                    if (typeof v === 'object' && v !== null && v.name) {
+                        normalized[nk] = {
+                            name: normalizeKey(v.name),
+                            createdAt: v.createdAt || null,
+                            period: v.period || 'daily',
+                            timesPerDay: v.timesPerDay || 1,
+                            dayOfWeek: v.dayOfWeek || 0,
+                            dayOfMonth: v.dayOfMonth || 1
+                        };
+                    } else {
+                        normalized[nk] = {
+                            name: normalizeKey(v),
+                            createdAt: null,
+                            period: 'daily',
+                            timesPerDay: 1,
+                            dayOfWeek: 0,
+                            dayOfMonth: 1
+                        };
+                    }
+                });
+                locationMap = normalized;
+                defaultInspectionItems = normalizeInspectionItems(data.defaultInspectionItems || data.inspectionItems || []);
+                inspectionItemsByCode = normalizeInspectionItemsByCode(data.inspectionItemsByCode || {});
+                renderPatrolPointsTags();
+                if (!document.getElementById('view-settings')?.classList.contains('hidden')) renderLocationMap();
+            }, () => {});
+
+            selectedLogsDate = new Date();
+            updateLogsDateLabel();
+            subscribeLogsForDate(selectedLogsDate);
+
+            setPageTitle();
+            showAppChrome();
+            updatePatrolCount();
+            if (canManageSettings) initDownloadUI();
+
+            const autoNfc = new URLSearchParams(window.location.search).get('nfc');
+            if (String(autoNfc || '').trim() === '1') {
+                setTimeout(() => { try { toggleNfcScan(); } catch (_) {} }, 350);
+            }
+        }
+
+
+        function switchView(viewName) {
+            if (viewName === 'settings' && !canManageSettings) return;
+            if (viewName === 'download' && !canManageSettings) return;
+            document.querySelectorAll('.view-content').forEach(v => v.classList.add('hidden'));
+            const viewEl = document.getElementById(`view-${viewName}`);
+            if (viewEl) viewEl.classList.remove('hidden');
+            
+            document.querySelectorAll('nav button').forEach(b => {
+                b.classList.remove('text-red-600');
+                b.classList.add('text-gray-400');
+            });
+            document.getElementById(`nav-${viewName}`).classList.remove('text-gray-400');
+            document.getElementById(`nav-${viewName}`).classList.add('text-red-600');
+
+            // 切換分頁時自動關閉相機
+            if (viewName !== 'scanner') {
+                toggleScanner(false);
+                stopNfcScan();
+            }
+
+            if (viewName === 'logs') {
+                updateLogsDateLabel();
+                subscribeLogsForDate(selectedLogsDate);
+                renderLogs();
+                applyClearLogsRestriction();
+            }
+            if (viewName === 'settings') renderLocationMap();
+            if (viewName === 'download') initDownloadUI();
+        }
+
+        // 切換掃描器狀態
+        function toggleScanner(shouldStart) {
+            const placeholder = document.getElementById('scanner-placeholder');
+            const container = document.getElementById('reader-container');
+
+            if (shouldStart) {
+                placeholder.classList.add('hidden');
+                container.classList.remove('hidden');
+                startScanner();
+            } else {
+                placeholder.classList.remove('hidden');
+                container.classList.add('hidden');
+                stopScanner();
+            }
+        }
+
+        function startScanner() {
+            const config = { fps: 10, qrbox: { width: 250, height: 250 } };
+            if (!html5QrCode) html5QrCode = new Html5Qrcode("reader");
+
+            html5QrCode.start(
+                { facingMode: "environment" }, 
+                config, 
+                onScanSuccess
+            ).catch(err => {
+                console.error(err);
+                toggleScanner(false);
+                alert("無法啟動相機，請檢查權限設定。");
+            });
+        }
+
+        function stopScanner() {
+            if (html5QrCode && html5QrCode.isScanning) {
+                html5QrCode.stop().catch(err => console.error(err));
+            }
+        }
+
+        function showScanError(msg) {
+            const modal = document.getElementById('scan-error-modal');
+            const titleEl = document.getElementById('scan-error-title');
+            if (!modal || !titleEl) return;
+            titleEl.textContent = String(msg || '無法辨識');
+            modal.classList.remove('hidden');
+            lucide.createIcons();
+            setTimeout(() => {
+                try { modal.classList.add('hidden'); } catch {}
+            }, 3000);
+        }
+
+        function onScanSuccess(decodedText, decodedResult) {
+            // 掃描到的是 Code，查找對應的地點名稱
+            const code = normalizeKey(decodedText);
+            const data = locationMap[code];
+            let locationName = '';
+            if (data) {
+                if (typeof data === 'string') {
+                    locationName = normalizeKey(data);
+                } else if (data && typeof data === 'object') {
+                    locationName = normalizeKey(data.name || '');
+                }
+            }
+            
+            toggleScanner(false);
+
+            if (!locationName) {
+                showScanError('無法辨識');
+                if (window.navigator.vibrate) window.navigator.vibrate([80, 60, 80]);
+                return;
+            }
+            
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(
+                    (pos) => openInspectionRunModal(locationName, code, pos.coords),
+                    (err) => openInspectionRunModal(locationName, code, null)
+                );
+            } else {
+                openInspectionRunModal(locationName, code, null);
+            }
+        }
+
+        function recordCheckIn(locationName, originalCode, coords, inspection) {
+            const now = new Date();
+            const timestamp = now.toLocaleString('zh-TW');
+            const lat = coords ? Number(coords.latitude.toFixed(6)) : null;
+            const lng = coords ? Number(coords.longitude.toFixed(6)) : null;
+            const photo = (inspection && inspection.photo) ? inspection.photo : null;
+
+            if (!db || !dbUser || !selectedCommunityId) return;
+            settingsDocRef.collection('logs')
+                .add({
+                    userId: dbUser.id,
+                    userName: dbUser.name || '',
+                    code: originalCode,
+                    location: locationName,
+                    lat,
+                    lng,
+                    inspectionItems: (inspection && Array.isArray(inspection.items)) ? inspection.items : [],
+                    inspectionCheckedIds: (inspection && Array.isArray(inspection.checkedIds)) ? inspection.checkedIds : [],
+                    photo: photo,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    source: 'web'
+                })
+                .then(() => {
+                    document.getElementById('modal-location').innerText = locationName;
+                    document.getElementById('modal-code').innerText = `代碼: ${originalCode}`;
+                    document.getElementById('modal-time').innerText = `時間：${timestamp}`;
+                    document.getElementById('modal-coords').innerText = `座標：${lat !== null ? lat.toFixed(6) : '無定位'}, ${lng !== null ? lng.toFixed(6) : '無定位'}`;
+                    document.getElementById('success-modal').classList.remove('hidden');
+                    if (window.navigator.vibrate) window.navigator.vibrate([100, 50, 100]);
+                })
+                .catch(() => {
+                    alert('寫入巡邏記錄失敗');
+                });
+        }
+
+        function closeModal() {
+            document.getElementById('success-modal').classList.add('hidden');
+        }
+
+        let ndefReader = null;
+        let nfcScanning = false;
+        let nfcAbortController = null;
+
+        async function toggleNfcScan() {
+            if (nfcScanning) {
+                stopNfcScan();
+                return;
+            }
+            if (typeof NDEFReader === 'undefined') {
+                alert('您的瀏覽器或裝置不支援 Web NFC 功能，請使用 Android 版 Chrome 瀏覽器。');
+                return;
+            }
+            if (window.top !== window.self) {
+                const tryOpen = confirm('NFC 功能僅支援在頂層分頁中使用（目前頁面被嵌入在其他視窗中）。\n\n即將在新分頁開啟巡邏頁面，開啟後再點選「NFC 感應」即可使用。\n\n是否現在開啟？');
+                if (tryOpen) {
+                    try {
+                        const target = new URL(window.location.href);
+                        target.searchParams.set('nfc', '1');
+                        window.open(target.toString(), '_blank', 'noopener,noreferrer');
+                    } catch (_) {
+                        alert('無法自動開啟，請手動點擊瀏覽器的「在新分頁開啟」後再使用 NFC。');
+                    }
+                }
+                return;
+            }
+            try {
+                nfcAbortController = new AbortController();
+                ndefReader = new NDEFReader();
+                await ndefReader.scan({ signal: nfcAbortController.signal });
+                nfcScanning = true;
+                const btn = document.getElementById('nfc-btn');
+                const label = document.getElementById('nfc-btn-label');
+                const status = document.getElementById('nfc-status');
+                if (btn) {
+                    btn.classList.remove('bg-indigo-600', 'hover:bg-indigo-700', 'shadow-indigo-100');
+                    btn.classList.add('bg-gray-700', 'hover:bg-gray-800', 'shadow-gray-200');
+                }
+                if (label) label.textContent = '關閉 NFC';
+                if (status) status.classList.remove('hidden');
+
+                ndefReader.onreading = (event) => {
+                    let decodedText = '';
+                    const records = event.message.records || [];
+                    for (const rec of records) {
+                        try {
+                            if (rec.recordType === 'text' || rec.recordType === 'url') {
+                                const decoder = new TextDecoder(rec.encoding || 'utf-8');
+                                decodedText = decoder.decode(rec.data);
+                                break;
+                            } else if (rec.recordType === 'mime') {
+                                const decoder = new TextDecoder('utf-8');
+                                decodedText = decoder.decode(rec.data);
+                                break;
+                            }
+                        } catch (_) {}
+                    }
+                    if (!decodedText && event.serialNumber) {
+                        decodedText = String(event.serialNumber).toUpperCase();
+                    }
+                    if (!decodedText) return;
+                    if (window.navigator.vibrate) window.navigator.vibrate(80);
+                    stopNfcScan();
+                    onScanSuccess(decodedText, { isNfc: true });
+                };
+                ndefReader.onreadingerror = () => {
+                    if (window.navigator.vibrate) window.navigator.vibrate([60, 40, 60]);
+                };
+            } catch (err) {
+                const msg = String((err && err.message) || '').toLowerCase();
+                if (msg.indexOf('top-level') >= 0 || msg.indexOf('browsing context') >= 0) {
+                    const tryOpen = confirm('NFC 功能僅支援在頂層分頁中使用（目前頁面被嵌入在其他視窗中）。\n\n即將在新分頁開啟巡邏頁面，開啟後再點選「NFC 感應」即可使用。\n\n是否現在開啟？');
+                    if (tryOpen) {
+                        try {
+                            const target = new URL(window.location.href);
+                            target.searchParams.set('nfc', '1');
+                            window.open(target.toString(), '_blank', 'noopener,noreferrer');
+                        } catch (_) {
+                            alert('無法自動開啟，請手動點擊瀏覽器的「在新分頁開啟」後再使用 NFC。');
+                        }
+                    }
+                } else {
+                    alert('啟動 NFC 失敗：' + ((err && err.message) || '請確認已開啟 NFC 權限'));
+                }
+                stopNfcScan();
+            }
+        }
+
+        function stopNfcScan() {
+            nfcScanning = false;
+            if (nfcAbortController) {
+                try { nfcAbortController.abort(); } catch (_) {}
+                nfcAbortController = null;
+            }
+            ndefReader = null;
+            const btn = document.getElementById('nfc-btn');
+            const label = document.getElementById('nfc-btn-label');
+            const status = document.getElementById('nfc-status');
+            if (btn) {
+                btn.classList.add('bg-indigo-600', 'hover:bg-indigo-700', 'shadow-indigo-100');
+                btn.classList.remove('bg-gray-700', 'hover:bg-gray-800', 'shadow-gray-200');
+            }
+            if (label) label.textContent = 'NFC 感應';
+            if (status) status.classList.add('hidden');
+        }
+
+        function updatePatrolCount() {
+            const list = Array.isArray(logs) ? logs : [];
+            const unique = new Set(list.map(x => normalizeKey(x.code) || normalizeKey(x.location)).filter(Boolean));
+
+            const totalEl = document.getElementById('patrol-count');
+            if (totalEl) totalEl.innerText = String(list.length);
+
+            const uniqueEl = document.getElementById('patrol-unique-count');
+            if (uniqueEl) uniqueEl.innerText = String(unique.size);
+        }
+
+        function renderPatrolPointsTags() {
+            const container = document.getElementById('patrol-points-tags');
+            const emptyEl = document.getElementById('patrol-points-empty');
+            const countEl = document.getElementById('patrol-points-count');
+            const dateEl = document.getElementById('patrol-points-date');
+            if (!container) return;
+
+            const map = (locationMap && typeof locationMap === 'object') ? locationMap : {};
+            let entries = Object.keys(map).map(code => {
+                const data = map[code];
+                let name = '';
+                let createdAtMs = 0;
+                if (data) {
+                    if (typeof data === 'string') {
+                        name = normalizeKey(data);
+                    } else if (data && typeof data === 'object') {
+                        name = normalizeKey(data.name || '');
+                        const ts = data.createdAt;
+                        if (ts && typeof ts.toMillis === 'function') { try { createdAtMs = ts.toMillis(); } catch (_) {} }
+                        else if (ts && typeof ts.toDate === 'function') { try { createdAtMs = ts.toDate().getTime(); } catch (_) {} }
+                        else if (ts instanceof Date) createdAtMs = ts.getTime();
+                        else if (typeof ts === 'number') createdAtMs = ts;
+                    }
+                }
+                return { code: normalizeKey(code), name: name, createdAtMs };
+            }).filter(x => x.code || x.name);
+
+            // 应用周期判断
+            const filteredEntries = entries.filter(entry => {
+                const items = getInspectionItemsForCode(entry.code);
+                if (items.length === 1) {
+                    return shouldShowItemForToday(items[0]);
+                }
+                return true; // 有多个项目或没有项目时，总是显示
+            });
+            entries = filteredEntries;
+
+            if (dateEl) dateEl.textContent = formatDateLabel(selectedLogsDate || new Date());
+
+            entries.sort((a, b) => {
+                const ta = Number(a.createdAtMs) || 0;
+                const tb = Number(b.createdAtMs) || 0;
+                if (ta !== tb) return ta - tb;
+                const an = a.name || '';
+                const bn = b.name || '';
+                const byName = an.localeCompare(bn, 'zh-Hant');
+                if (byName !== 0) return byName;
+                return (a.code || '').localeCompare((b.code || ''), 'en');
+            });
+
+            const visited = new Set((logs || []).map(l => normalizeKey(l?.code) || normalizeKey(l?.location)).filter(Boolean));
+            const visitedCount = entries.filter(e => (e.code && visited.has(e.code)) || (e.name && visited.has(e.name))).length;
+            if (countEl) countEl.textContent = `${visitedCount} / ${entries.length}`;
+
+            if (entries.length === 0) {
+                container.innerHTML = '';
+                if (emptyEl) emptyEl.classList.remove('hidden');
+                return;
+            }
+
+            if (emptyEl) emptyEl.classList.add('hidden');
+            container.innerHTML = entries.map(item => {
+                const label = item.name || item.code;
+                const isVisited = (item.code && visited.has(item.code)) || (item.name && visited.has(item.name));
+                return `
+                    <div onclick="openInspectionItemsModal('${escapeHtml(item.code)}')" class="shrink-0 px-3 py-1 rounded-full border text-xs font-bold flex items-center gap-2 cursor-pointer hover:opacity-80 transition ${isVisited ? 'border-green-200 bg-green-100 text-green-700' : 'border-gray-200 bg-gray-50 text-gray-700'}">
+                        <span class="truncate max-w-[160px]">${escapeHtml(label)}</span>
+                    </div>
+                `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        function renderLogs() {
+            const container = document.getElementById('logs-container');
+            if (logs.length === 0) {
+                container.innerHTML = `<div class="text-center py-10 text-gray-400"><i data-lucide="clipboard-list" size="48" class="mx-auto mb-2 opacity-20"></i><p>目前尚無打卡記錄</p></div>`;
+                lucide.createIcons();
+                return;
+            }
+
+            container.innerHTML = logs.map(log => {
+                const t = (log.createdAt && typeof log.createdAt.toDate === 'function')
+                    ? log.createdAt.toDate()
+                    : (typeof log.createdAt === 'number')
+                        ? new Date(log.createdAt)
+                        : (typeof log.createdAt === 'string')
+                            ? new Date(log.createdAt)
+                            : null;
+                const timeStr = t ? t.toLocaleString('zh-TW') : '';
+                const lat = (typeof log.lat === 'number') ? log.lat.toFixed(6) : '無定位';
+                const lng = (typeof log.lng === 'number') ? log.lng.toFixed(6) : '無定位';
+                const guard = String(log.userName || log.userId || '');
+                const code = normalizeKey(log.code || '');
+                const locationFromLog = normalizeKey(log.location || '');
+                const data = code ? locationMap[code] : null;
+                let mappedLocation = '';
+                if (data) {
+                    if (typeof data === 'string') {
+                        mappedLocation = normalizeKey(data);
+                    } else if (data && typeof data === 'object') {
+                        mappedLocation = normalizeKey(data.name || '');
+                    }
+                }
+                const location = mappedLocation || locationFromLog || code;
+                const hasCoords = (typeof log.lat === 'number') && (typeof log.lng === 'number');
+                const latNum = hasCoords ? log.lat : null;
+                const lngNum = hasCoords ? log.lng : null;
+                const actionBtns = canManageSettings
+                    ? `<div class="flex flex-col items-end gap-2 pt-0.5">
+                           <div class="flex gap-2">
+                               ${hasCoords ? `<button onclick='openMapModal(${latNum}, ${lngNum}, ${JSON.stringify(location)})' class="text-gray-400 hover:text-red-500 p-1 rounded-lg bg-gray-100 hover:bg-gray-200"><i data-lucide="map" size="16"></i></button>` : ''}
+                               <button onclick='openInspectionStatusModal(${JSON.stringify(log.id)})' class="text-gray-400 hover:text-red-500 p-1 rounded-lg bg-gray-100 hover:bg-gray-200"><i data-lucide="image" size="16"></i></button>
+                               <button onclick='openEditLogModal(${JSON.stringify(log.id)})' class="text-gray-400 hover:text-red-500 p-1"><i data-lucide="pencil" size="16"></i></button>
+                               <button onclick='deleteLog(${JSON.stringify(log.id)})' class="text-gray-400 hover:text-red-500 p-1"><i data-lucide="trash-2" size="16"></i></button>
+                           </div>
+                       </div>`
+                    : `<div class="flex flex-col items-end gap-2 pt-0.5">
+                           <div class="flex gap-2">
+                               ${hasCoords ? `<button onclick='openMapModal(${latNum}, ${lngNum}, ${JSON.stringify(location)})' class="text-gray-400 hover:text-red-500 p-1 rounded-lg bg-gray-100 hover:bg-gray-200"><i data-lucide="map" size="16"></i></button>` : ''}
+                               <button onclick='openInspectionStatusModal(${JSON.stringify(log.id)})' class="text-gray-400 hover:text-red-500 p-1 rounded-lg bg-gray-100 hover:bg-gray-200"><i data-lucide="image" size="16"></i></button>
+                           </div>
+                       </div>`;
+                return `
+                <div class="bg-white p-3 rounded-xl shadow-sm border-l-4 border-red-500 flex justify-between items-start">
+                    <div class="flex-1">
+                        <div class="flex items-center justify-between gap-2">
+                            <div class="flex items-center gap-2">
+                                <h4 class="font-bold text-gray-800">${location}</h4>
+                                ${log.photo ? `<i data-lucide="camera" class="text-red-500" size="14"></i>` : ''}
+                                <span class="text-xs bg-gray-100 px-2 py-1 rounded text-gray-600">${guard}</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between gap-2">
+                            <p class="text-xs text-gray-500">${timeStr}</p>
+                        </div>
+                    </div>
+                    ${actionBtns}
+                </div>
+            `;
+            }).join('');
+            lucide.createIcons();
+        }
+
+        // 處理手動設定 QR Code
+        function handleManualQR() {
+            if (!canManageSettings) return;
+            const nameInput = document.getElementById('custom-location-name');
+            const codeInput = document.getElementById('custom-qr-code');
+            
+            const name = normalizeKey(nameInput.value);
+            const code = normalizeKey(codeInput.value);
+            
+            if (!name || !code) {
+                alert("請輸入地點名稱與代碼");
+                return;
+            }
+            
+            if (!settingsDocRef || !dbUser) return;
+            const existing = locationMap[code];
+            const nextMap = { ...(locationMap || {}) };
+            if (existing && existing.name) {
+                nextMap[code] = {
+                    name: name,
+                    createdAt: existing.createdAt || firebase.firestore.FieldValue.serverTimestamp(),
+                    period: existing.period || 'daily',
+                    timesPerDay: existing.timesPerDay || 1,
+                    dayOfWeek: existing.dayOfWeek || 0,
+                    dayOfMonth: existing.dayOfMonth || 1
+                };
+            } else {
+                nextMap[code] = {
+                    name: name,
+                    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    period: 'daily',
+                    timesPerDay: 1,
+                    dayOfWeek: 0,
+                    dayOfMonth: 1
+                };
+            }
+            settingsDocRef.set({
+                locationMap: nextMap,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                updatedBy: dbUser.id
+            }, { merge: true }).then(() => {
+                locationMap = nextMap;
+                generateQR(name, code);
+                renderLocationMap();
+            }).catch(() => {
+                alert('儲存地點代碼失敗');
+            });
+        }
+
+        function generateQR(name, code) {
+            const display = document.getElementById('qr-display');
+            const resultDiv = document.getElementById('qrcode-result');
+            
+            display.classList.remove('hidden');
+            resultDiv.innerHTML = "";
+            document.getElementById('qr-label-name').innerText = name;
+            document.getElementById('qr-label-code').innerText = code;
+
+            new QRCode(resultDiv, {
+                text: code, // QR Code 的內容是代碼
+                width: 180,
+                height: 180,
+                colorDark: "#000000",
+                colorLight: "#ffffff",
+                correctLevel: QRCode.CorrectLevel.H
+            });
+            
+            display.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function renderLocationMap() {
+            const container = document.getElementById('location-map-list');
+            const keys = Object.keys(locationMap);
+            
+            if (keys.length === 0) {
+                container.innerHTML = "";
+                return;
+            }
+
+            const sortedKeys = keys.sort((a, b) => {
+                const dataA = locationMap[a];
+                const dataB = locationMap[b];
+                const timeA = dataA && dataA.createdAt && dataA.createdAt.toMillis ? dataA.createdAt.toMillis() : 0;
+                const timeB = dataB && dataB.createdAt && dataB.createdAt.toMillis ? dataB.createdAt.toMillis() : 0;
+                return timeA - timeB;
+            });
+
+            container.innerHTML = '<h3 class="text-xs font-bold text-gray-400 uppercase mt-6 mb-2">已定義的地點代碼</h3>' + 
+                sortedKeys.map(code => {
+                    const data = locationMap[code];
+                    let name = '';
+                    if (data) {
+                        if (typeof data === 'string') {
+                            name = normalizeKey(data);
+                        } else if (data && typeof data === 'object') {
+                            name = normalizeKey(data.name || '');
+                        }
+                    }
+                    
+                    // 获取检查项目的周期信息
+                    const items = getInspectionItemsForCode(code);
+                    let periodInfo = '';
+                    if (items.length === 1) {
+                        const item = items[0];
+                        const periodLabel = getPeriodLabel(item.period);
+                        let extraInfo = '';
+                        
+                        if (item.period === 'everytime' && item.timesPerDay) {
+                            extraInfo = ` (${item.timesPerDay}次/天)`;
+                        } else if (item.period === 'weekly' && item.dayOfWeek !== undefined) {
+                            const dayLabels = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+                            extraInfo = ` (${dayLabels[item.dayOfWeek]})`;
+                        } else if (item.period === 'biweekly' && item.dayOfWeek !== undefined) {
+                            const dayLabels = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'];
+                            extraInfo = ` (${dayLabels[item.dayOfWeek]})`;
+                        } else if (item.period === 'monthly' && item.dayOfMonth) {
+                            extraInfo = ` (${item.dayOfMonth}日)`;
+                        }
+                        
+                        periodInfo = `<p class="text-xs text-gray-500">週期: ${periodLabel}${extraInfo}</p>`;
+                    } else if (items.length > 1) {
+                        periodInfo = `<p class="text-xs text-gray-500">多項檢查</p>`;
+                    }
+                    
+                    return `
+                <div class="flex justify-between items-center bg-white p-3 rounded-lg border border-gray-100 shadow-sm mb-2">
+                    <div>
+                        <p class="font-bold text-gray-700">${name}</p>
+                        <p class="text-xs font-mono text-red-500">${code}</p>
+                        ${periodInfo}
+                    </div>
+                    ${canManageSettings ? `
+                        <div class="flex items-center gap-2">
+                            <button onclick='openInspectionSettingsModal(${JSON.stringify(code)})' class="text-gray-400 hover:text-red-500 p-1"><i data-lucide="eye" size="16"></i></button>
+                            <button onclick='openEditMapping(${JSON.stringify(code)})' class="text-gray-400 hover:text-red-500 p-1"><i data-lucide="pencil" size="16"></i></button>
+                            <button onclick='openPrintMapping(${JSON.stringify(code)})' class="text-gray-400 hover:text-red-500 p-1"><i data-lucide="printer" size="16"></i></button>
+                            <button onclick="deleteMapping('${code}')" class="text-gray-400 hover:text-red-500 p-1"><i data-lucide="trash-2" size="16"></i></button>
+                        </div>
+                    ` : ``}
+                </div>
+            `}).join('');
+            lucide.createIcons();
+            renderPatrolPointsTags();
+        }
+
+        function openPrintMapping(code) {
+            const c = normalizeKey(code);
+            if (!c) return;
+            const data = locationMap[c];
+            let name = '';
+            if (data) {
+                if (typeof data === 'string') {
+                    name = normalizeKey(data);
+                } else if (data && typeof data === 'object') {
+                    name = normalizeKey(data.name || '');
+                }
+            }
+            if (!name) return;
+            generateQR(name, c);
+        }
+
+        function openEditMapping(code) {
+            if (!canManageSettings) return;
+            const c = normalizeKey(code);
+            if (!c) return;
+            const data = locationMap[c];
+            let name = '';
+            if (data) {
+                if (typeof data === 'string') {
+                    name = normalizeKey(data);
+                } else if (data && typeof data === 'object') {
+                    name = normalizeKey(data.name || '');
+                }
+            }
+            const modal = document.getElementById('edit-mapping-modal');
+            const oldEl = document.getElementById('edit-map-old-code');
+            const nameEl = document.getElementById('edit-map-name');
+            const codeEl = document.getElementById('edit-map-code');
+            if (oldEl) oldEl.value = c;
+            if (nameEl) nameEl.value = name;
+            if (codeEl) codeEl.value = c;
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeEditMappingModal() {
+            const modal = document.getElementById('edit-mapping-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function saveMappingEdit() {
+            if (!canManageSettings) return;
+            if (!settingsDocRef || !dbUser) return;
+            const oldCode = normalizeKey(document.getElementById('edit-map-old-code')?.value);
+            const nextName = normalizeKey(document.getElementById('edit-map-name')?.value);
+            const nextCode = normalizeKey(document.getElementById('edit-map-code')?.value);
+            if (!oldCode || !nextName || !nextCode) {
+                alert('請填寫完整資訊');
+                return;
+            }
+            const nextMap = { ...(locationMap || {}) };
+            const existing = locationMap[oldCode];
+            if (oldCode !== nextCode) delete nextMap[oldCode];
+            nextMap[nextCode] = {
+                name: nextName,
+                createdAt: (existing && existing.createdAt) || firebase.firestore.FieldValue.serverTimestamp(),
+                period: (existing && existing.period) || 'daily',
+                timesPerDay: (existing && existing.timesPerDay) || 1,
+                dayOfWeek: (existing && existing.dayOfWeek) || 0,
+                dayOfMonth: (existing && existing.dayOfMonth) || 1
+            };
+            const updates = {
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                updatedBy: dbUser.id
+            };
+            if (oldCode === nextCode) {
+                updates[`locationMap.${nextCode}`] = nextMap[nextCode];
+            } else {
+                updates[`locationMap.${oldCode}`] = firebase.firestore.FieldValue.delete();
+                updates[`locationMap.${nextCode}`] = nextMap[nextCode];
+                const oldInspection = (inspectionItemsByCode && inspectionItemsByCode[oldCode]) ? inspectionItemsByCode[oldCode] : null;
+                if (Array.isArray(oldInspection) && oldInspection.length > 0) {
+                    updates[`inspectionItemsByCode.${oldCode}`] = firebase.firestore.FieldValue.delete();
+                    updates[`inspectionItemsByCode.${nextCode}`] = oldInspection;
+                }
+            }
+            settingsDocRef.update(updates).then(() => {
+                locationMap = nextMap;
+                if (oldCode !== nextCode && inspectionItemsByCode && inspectionItemsByCode[oldCode]) {
+                    const moved = inspectionItemsByCode[oldCode];
+                    const nextObj = { ...(inspectionItemsByCode || {}) };
+                    delete nextObj[oldCode];
+                    nextObj[nextCode] = moved;
+                    inspectionItemsByCode = nextObj;
+                }
+                closeEditMappingModal();
+                renderLocationMap();
+            }).catch(() => {
+                settingsDocRef.set({
+                    locationMap: nextMap,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    updatedBy: dbUser.id
+                }, { merge: false }).then(() => {
+                    locationMap = nextMap;
+                    closeEditMappingModal();
+                    renderLocationMap();
+                }).catch(() => {
+                    alert('儲存失敗');
+                });
+            });
+        }
+
+        let selectedPeriod = 'daily';
+
+        function openPeriodSettingsModal(code) {
+            if (!canManageSettings) return;
+            const c = normalizeKey(code);
+            if (!c || !locationMap[c]) return;
+            
+            const data = locationMap[c];
+            let name = '';
+            if (data) {
+                if (typeof data === 'string') {
+                    name = normalizeKey(data);
+                } else if (data && typeof data === 'object') {
+                    name = normalizeKey(data.name || '');
+                }
+            }
+            
+            const codeInput = document.getElementById('period-settings-code');
+            const locationDiv = document.getElementById('period-settings-location');
+            if (codeInput) codeInput.value = c;
+            if (locationDiv) locationDiv.textContent = name;
+            
+            selectedPeriod = data?.period || 'daily';
+            
+            // 设置输入框的默认值
+            const timesPerDayInput = document.getElementById('times-per-day');
+            const dayOfWeekSelect = document.getElementById('day-of-week');
+            const biweeklyDayOfWeekSelect = document.getElementById('biweekly-day-of-week');
+            const dayOfMonthInput = document.getElementById('day-of-month');
+            
+            if (timesPerDayInput) timesPerDayInput.value = data?.timesPerDay || 1;
+            if (dayOfWeekSelect) dayOfWeekSelect.value = data?.dayOfWeek || 0;
+            if (biweeklyDayOfWeekSelect) biweeklyDayOfWeekSelect.value = data?.dayOfWeek || 0;
+            if (dayOfMonthInput) dayOfMonthInput.value = data?.dayOfMonth || 1;
+            
+            updatePeriodSelection(selectedPeriod);
+            
+            const modal = document.getElementById('period-settings-modal');
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closePeriodSettingsModal() {
+            const modal = document.getElementById('period-settings-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function selectPeriod(period) {
+            selectedPeriod = period;
+            updatePeriodSelection(period);
+        }
+
+        function updatePeriodSelection(period) {
+            const buttons = document.querySelectorAll('.period-option');
+            const checks = document.querySelectorAll('.period-check');
+            
+            buttons.forEach((btn, index) => {
+                const btnPeriod = ['everytime', 'daily', 'weekly', 'biweekly', 'monthly'][index];
+                if (btnPeriod === period) {
+                    btn.classList.add('border-red-500', 'bg-red-50');
+                    btn.classList.remove('border-gray-200');
+                    if (checks[index]) checks[index].classList.remove('hidden');
+                } else {
+                    btn.classList.remove('border-red-500', 'bg-red-50');
+                    btn.classList.add('border-gray-200');
+                    if (checks[index]) checks[index].classList.add('hidden');
+                }
+            });
+            
+            // 显示/隐藏相应的设置区域
+            const everytimeSettings = document.getElementById('everytime-settings');
+            const weeklySettings = document.getElementById('weekly-settings');
+            const biweeklySettings = document.getElementById('biweekly-settings');
+            const monthlySettings = document.getElementById('monthly-settings');
+            
+            if (everytimeSettings) everytimeSettings.classList.toggle('hidden', period !== 'everytime');
+            if (weeklySettings) weeklySettings.classList.toggle('hidden', period !== 'weekly');
+            if (biweeklySettings) biweeklySettings.classList.toggle('hidden', period !== 'biweekly');
+            if (monthlySettings) monthlySettings.classList.toggle('hidden', period !== 'monthly');
+        }
+
+        function savePeriodSettings() {
+            if (!canManageSettings || !settingsDocRef || !dbUser) return;
+            const code = document.getElementById('period-settings-code')?.value;
+            const c = normalizeKey(code);
+            if (!c || !locationMap[c]) return;
+            
+            const timesPerDay = parseInt(document.getElementById('times-per-day')?.value) || 1;
+            const dayOfWeek = parseInt(document.getElementById('day-of-week')?.value) || 0;
+            const biweeklyDayOfWeek = parseInt(document.getElementById('biweekly-day-of-week')?.value) || 0;
+            const dayOfMonth = parseInt(document.getElementById('day-of-month')?.value) || 1;
+            
+            const updates = {
+                [`locationMap.${c}.period`]: selectedPeriod,
+                [`locationMap.${c}.timesPerDay`]: timesPerDay,
+                [`locationMap.${c}.dayOfWeek`]: selectedPeriod === 'weekly' ? dayOfWeek : (selectedPeriod === 'biweekly' ? biweeklyDayOfWeek : 0),
+                [`locationMap.${c}.dayOfMonth`]: dayOfMonth,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                updatedBy: dbUser.id
+            };
+            
+            settingsDocRef.update(updates).then(() => {
+                closePeriodSettingsModal();
+                renderLocationMap();
+            }).catch(() => {
+                const nextMap = { ...locationMap };
+                if (nextMap[c]) {
+                    nextMap[c].period = selectedPeriod;
+                    nextMap[c].timesPerDay = timesPerDay;
+                    nextMap[c].dayOfWeek = selectedPeriod === 'weekly' ? dayOfWeek : (selectedPeriod === 'biweekly' ? biweeklyDayOfWeek : 0);
+                    nextMap[c].dayOfMonth = dayOfMonth;
+                }
+                settingsDocRef.set({
+                    locationMap: nextMap,
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    updatedBy: dbUser.id
+                }, { merge: true }).then(() => {
+                    closePeriodSettingsModal();
+                    renderLocationMap();
+                });
+            });
+        }
+
+        function openMapModal(lat, lng, label) {
+            const modal = document.getElementById('map-modal');
+            const iframe = document.getElementById('map-iframe');
+            const title = document.getElementById('map-modal-title');
+            const latNum = Number(lat);
+            const lngNum = Number(lng);
+            if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) return;
+            if (title) title.textContent = String(label || '');
+            if (iframe) iframe.src = `https://www.google.com/maps?q=${encodeURIComponent(String(latNum))},${encodeURIComponent(String(lngNum))}&z=20&output=embed&hl=zh-TW&gl=TW`;
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeMapModal() {
+            const modal = document.getElementById('map-modal');
+            const iframe = document.getElementById('map-iframe');
+            if (iframe) iframe.src = '';
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function openConfirmModal(title, message, onConfirm) {
+            pendingConfirmAction = onConfirm || null;
+            const modal = document.getElementById('confirm-modal');
+            const titleEl = document.getElementById('confirm-title');
+            const msgEl = document.getElementById('confirm-message');
+            if (titleEl) titleEl.textContent = String(title || '確認');
+            if (msgEl) msgEl.textContent = String(message || '');
+            if (modal) modal.classList.remove('hidden');
+        }
+
+        function closeConfirmModal() {
+            pendingConfirmAction = null;
+            const modal = document.getElementById('confirm-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function confirmModalCancel() {
+            closeConfirmModal();
+        }
+
+        async function confirmModalOk() {
+            const fn = pendingConfirmAction;
+            closeConfirmModal();
+            if (!fn) return;
+            try {
+                await Promise.resolve(fn());
+            } catch (_) {}
+        }
+
+        function buildShareUrl() {
+            const base = new URL('./patrol.html', window.location.href);
+            base.searchParams.set('public', '1');
+            base.searchParams.set('communityId', String(selectedCommunityId || '').trim());
+            base.searchParams.delete('date');
+            return base.toString();
+        }
+
+        function openShareModal() {
+            if (!selectedCommunityId) return;
+            sharePublicUrl = buildShareUrl();
+            const modal = document.getElementById('share-modal');
+            const nameEl = document.getElementById('share-community-name');
+            const urlEl = document.getElementById('share-url');
+            const qrEl = document.getElementById('share-qr');
+            if (nameEl) nameEl.textContent = `${selectedCommunityName || selectedCommunityId} 巡邏歷史紀錄`;
+            if (urlEl) urlEl.textContent = sharePublicUrl;
+            if (qrEl) {
+                qrEl.innerHTML = '';
+                try {
+                    new QRCode(qrEl, {
+                        text: sharePublicUrl,
+                        width: 180,
+                        height: 180,
+                        correctLevel: QRCode.CorrectLevel.M
+                    });
+                } catch (_) {}
+            }
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeShareModal() {
+            const modal = document.getElementById('share-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function openSharedLogs() {
+            if (!sharePublicUrl) return;
+            window.open(sharePublicUrl, '_blank');
+        }
+
+        function shareToLine() {
+            if (!sharePublicUrl) sharePublicUrl = buildShareUrl();
+            if (!sharePublicUrl) return;
+            const lineUrl = `https://social-plugins.line.me/lineit/share?url=${encodeURIComponent(sharePublicUrl)}`;
+            window.open(lineUrl, '_blank', 'noopener');
+        }
+
+        function openEditLogModal(logId) {
+            if (!canManageSettings) return;
+            const id = String(logId || '');
+            const target = (logs || []).find(x => String(x.id) === id);
+            if (!target) return;
+            const modal = document.getElementById('edit-log-modal');
+            const idEl = document.getElementById('edit-log-id');
+            const nameEl = document.getElementById('edit-log-location');
+            const codeEl = document.getElementById('edit-log-code');
+            const timeEl = document.getElementById('edit-log-time');
+            const latEl = document.getElementById('edit-log-lat');
+            const lngEl = document.getElementById('edit-log-lng');
+            if (idEl) idEl.value = id;
+            if (nameEl) nameEl.value = normalizeKey(target.location || '');
+            if (codeEl) codeEl.value = normalizeKey(target.code || '');
+            if (timeEl) {
+                let tsMs = null;
+                const ts = target.createdAt;
+                if (ts && typeof ts.toDate === 'function') { try { tsMs = ts.toDate().getTime(); } catch (_) {} }
+                else if (ts instanceof Date) tsMs = ts.getTime();
+                else if (typeof ts === 'number') tsMs = ts;
+                if (tsMs) {
+                    const d = new Date(tsMs);
+                    const pad = n => String(n).padStart(2, '0');
+                    timeEl.value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                } else {
+                    timeEl.value = '';
+                }
+            }
+            if (latEl) latEl.value = (typeof target.lat === 'number') ? String(target.lat) : '';
+            if (lngEl) lngEl.value = (typeof target.lng === 'number') ? String(target.lng) : '';
+            if (modal) modal.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function closeEditLogModal() {
+            const modal = document.getElementById('edit-log-modal');
+            if (modal) modal.classList.add('hidden');
+        }
+
+        function saveLogEdit() {
+            if (!canManageSettings) return;
+            if (!settingsDocRef || !dbUser) return;
+            const id = String(document.getElementById('edit-log-id')?.value || '');
+            const nextLocation = normalizeKey(document.getElementById('edit-log-location')?.value);
+            const nextCode = normalizeKey(document.getElementById('edit-log-code')?.value);
+            const timeVal = String(document.getElementById('edit-log-time')?.value || '').trim();
+            const latStr = normalizeKey(document.getElementById('edit-log-lat')?.value);
+            const lngStr = normalizeKey(document.getElementById('edit-log-lng')?.value);
+            const lat = latStr ? Number(latStr) : null;
+            const lng = lngStr ? Number(lngStr) : null;
+            if (!id || !nextLocation || !nextCode) {
+                alert('請填寫完整資訊');
+                return;
+            }
+            const payload = {
+                location: nextLocation,
+                code: nextCode,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                updatedBy: dbUser.id
+            };
+            if (timeVal && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timeVal)) {
+                try {
+                    const [y, m, d, hh, mm] = timeVal.split(/[-T:]/).map(n => parseInt(n, 10));
+                    const newDate = new Date(y, m - 1, d, hh, mm, 0, 0);
+                    payload.createdAt = firebase.firestore.Timestamp.fromDate(newDate);
+                } catch (_) {}
+            }
+            if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                payload.lat = lat;
+                payload.lng = lng;
+            }
+            settingsDocRef.collection('logs').doc(id).set(payload, { merge: true }).then(() => {
+                closeEditLogModal();
+            }).catch(() => {
+                alert('儲存失敗');
+            });
+        }
+
+        function deleteLog(logId) {
+            if (!canManageSettings) return;
+            if (isRoleRestrictedForClear()) return;
+            if (!settingsDocRef) return;
+            const id = String(logId || '');
+            if (!id) return;
+            openConfirmModal('確認刪除', '確定要刪除此筆巡邏記錄嗎？', () => {
+                return settingsDocRef.collection('logs').doc(id).delete().catch(() => {
+                    alert('刪除失敗');
+                });
+            });
+        }
+
+        function deleteMapping(code) {
+            if (!canManageSettings) return;
+            const c = normalizeKey(code);
+            if (!c) return;
+            openConfirmModal('確認刪除', `確定要刪除代碼 [${c}] 的關聯嗎？`, () => {
+                if (!settingsDocRef || !dbUser) return;
+                const nextMap = { ...(locationMap || {}) };
+                delete nextMap[c];
+                const updates = {
+                    [`locationMap.${c}`]: firebase.firestore.FieldValue.delete(),
+                    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                    updatedBy: dbUser.id
+                };
+                return settingsDocRef.update(updates).then(() => {
+                    locationMap = nextMap;
+                    renderLocationMap();
+                }).catch(() => {
+                    return settingsDocRef.set({
+                        locationMap: nextMap,
+                        updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                        updatedBy: dbUser.id
+                    }, { merge: false }).then(() => {
+                        locationMap = nextMap;
+                        renderLocationMap();
+                    }).catch(() => {
+                        alert('刪除失敗');
+                    });
+                });
+            });
+        }
+
+        async function clearLogs() {
+            if (!settingsDocRef) return;
+            if (isRoleRestrictedForClear()) return;
+            openConfirmModal('確認清除', '確定要清除此日期的巡邏記錄嗎？', async () => {
+                try {
+                    const start = new Date(selectedLogsDate.getFullYear(), selectedLogsDate.getMonth(), selectedLogsDate.getDate(), 0, 0, 0, 0);
+                    const end = new Date(selectedLogsDate.getFullYear(), selectedLogsDate.getMonth(), selectedLogsDate.getDate() + 1, 0, 0, 0, 0);
+                    const startTs = firebase.firestore.Timestamp.fromDate(start);
+                    const endTs = firebase.firestore.Timestamp.fromDate(end);
+
+                    const snap = await settingsDocRef
+                        .collection('logs')
+                        .where('createdAt', '>=', startTs)
+                        .where('createdAt', '<', endTs)
+                        .limit(500)
+                        .get();
+
+                    if (snap.empty) {
+                        alert('此日期沒有巡邏記錄');
+                        return;
+                    }
+
+                    const batch = db.batch();
+                    snap.docs.forEach((doc) => batch.delete(doc.ref));
+                    await batch.commit();
+
+                    if (snap.size >= 500) {
+                        alert('已清除最多 500 筆，如仍有資料請再按一次清除。');
+                    }
+                } catch (_) {
+                    alert('清除失敗');
+                }
+            });
+        }
+
+        hideAppChrome();
+        if (getIsPublicMode()) {
+            initPublicPage().catch(e => renderErrorScreen(e && e.message ? e.message : '初始化失敗'));
+        } else {
+            initPage().catch(e => renderErrorScreen(e && e.message ? e.message : '初始化失敗'));
+        }
+    </script>
+</body>
+</html>
